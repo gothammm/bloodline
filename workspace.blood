@@ -1,8 +1,11 @@
 Workspace {
-    members: ["core", "server"]
+    members: ["core", "server", "examples/tasks"]
     grants: [
+        // The HTTP stack: timers, TLS root certificates and sockets.
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }
         Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        // SQLite: the database file.
+        Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
     ]
 }

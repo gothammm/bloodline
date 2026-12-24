@@ -10,9 +10,8 @@ pub service Log {
 /// Appends to `bloodline.log`.
 pub layer Log.File: Log needs { std.sys.Fs } {
     fn line(text: str) {
-        append_line("bloodline.log", text) catch {
-            _ => {}
-        }
+        // There is nowhere left to report a broken log, and a request must not fail over it.
+        let _ = try append_line("bloodline.log", text)
     }
 }
 

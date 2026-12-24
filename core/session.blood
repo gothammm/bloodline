@@ -41,11 +41,11 @@ pub layer Sessions.File: Sessions needs { std.sys.Fs, std.sys.Random } {
     }
 
     fn destroy(id: str) fails { Fail } {
-        if !is_session_id(id) {
+        let path = "sessions/${id}"
+        if !is_session_id(id) || !(std.sys.Fs.exists(path) ?? false) {
             return
         }
-        std.sys.Fs.remove("sessions/${id}") catch {
-            std.sys.IoError { kind, .. } if kind is .NotFound => {}
+        std.sys.Fs.remove(path) catch {
             _ => fail .Internal
         }
     }

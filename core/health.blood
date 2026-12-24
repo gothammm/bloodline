@@ -12,6 +12,7 @@ pub enum HealthState {
     Stopped
 }
 
+@derive(Copy)
 pub struct Health {
     pub state: HealthState = .Ready
     pub inflight: u64 = 0

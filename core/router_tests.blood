@@ -1,6 +1,6 @@
 namespace bl
 
-@derive(Eq, Show)
+@derive(Copy, Eq, Show)
 priv enum TestRoute {
     Home
     List
@@ -24,7 +24,7 @@ priv fn test_router() -> Router<TestRoute> {
 }
 
 priv fn routed(req: Req) -> TestRoute fails { Fail } {
-    test_router().resolve(req)?.0.clone()
+    test_router().resolve(req)?.0
 }
 
 /// The status a request gets from routing alone.

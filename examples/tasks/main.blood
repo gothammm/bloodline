@@ -1,0 +1,28 @@
+namespace tasks
+
+const PORT: u16 = 8080
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            run()?
+            0
+        } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("tasks: cannot listen on port ${PORT}; is something else using it?")
+                1
+            }
+            _ => {
+                std.sys.Stdio.eprintln("tasks: cannot open or migrate tasks.db")
+                1
+            }
+        }
+    }
+}
+
+priv fn run() needs { std.sys.Host } fails { sql.Error, std.sys.IoError, http.RouteConflict } {
+    provide { sql.sqlite.Open("tasks.db", sql.sqlite.OpenOptions {}), bl.Sessions.File, bl.Log.Stderr, App } {
+        sql.migrate(migrations())?
+        bl.server.serve(PORT)?
+    }
+}

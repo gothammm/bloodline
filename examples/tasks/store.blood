@@ -1,0 +1,61 @@
+/// Tasks in the database. Each function maps database errors to the failure a client should see.
+namespace tasks
+
+@derive(std.Json, sql.Row, Eq)
+pub struct Task {
+    pub id: i64
+    pub title: str
+    pub done: bool
+}
+
+pub fn migrations() -> Vec<sql.Migration> {
+    [
+        sql.Migration {
+            version: 1
+            name: "create tasks"
+            up: "CREATE TABLE tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)"
+        }
+    ]
+}
+
+priv fn all_tasks() -> Vec<Task> needs { sql.Db } fails { bl.Fail } {
+    sql.query_as<Task>("SELECT id, title, done FROM tasks ORDER BY id", []) catch {
+        e => fail db_failure(e)
+    }
+}
+
+priv fn find_task(id: i64) -> Task needs { sql.Db } fails { bl.Fail } {
+    sql.query_one<Task>("SELECT id, title, done FROM tasks WHERE id = ?", [sql.int(id)]) catch {
+        e => fail db_failure(e)
+    }
+}
+
+priv fn insert_task(title: str) -> Task needs { sql.Db } fails { bl.Fail } {
+    sql.returning_one<Task>("INSERT INTO tasks (title) VALUES (?) RETURNING id, title, done", [sql.text(title)]) catch {
+        e => fail db_failure(e)
+    }
+}
+
+priv fn finish_task(id: i64) -> Task needs { sql.Db } fails { bl.Fail } {
+    sql.returning_one<Task>("UPDATE tasks SET done = 1 WHERE id = ? RETURNING id, title, done", [sql.int(id)]) catch {
+        e => fail db_failure(e)
+    }
+}
+
+priv fn delete_task(id: i64) needs { sql.Db } fails { bl.Fail } {
+    let removed = sql.exec("DELETE FROM tasks WHERE id = ?", [sql.int(id)]) catch {
+        e => fail db_failure(e)
+    }
+    if removed == 0 {
+        fail .NotFound
+    }
+}
+
+priv fn db_failure(error: sql.Error) -> bl.Fail {
+    match error {
+        .NotFound => .NotFound
+        .UniqueViolation | .ForeignKeyViolation => .Conflict
+        .Busy | .Timeout | .Connection => .ServiceUnavailable
+        _ => .Internal
+    }
+}

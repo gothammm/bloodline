@@ -1,0 +1,99 @@
+namespace tasks
+
+/// Everything the app needs, in memory: no files, no sockets, no clock.
+priv bundle TestWorld = { sql.sqlite.Memory, std.sys.MemFs, std.sys.Random.Fixed, bl.Sessions.File, bl.Log.Off, App }
+
+/// A signed-in client: its cookie and CSRF token.
+priv struct Client {
+    cookie: str
+    token: str
+}
+
+priv fn sign_in() -> Client needs { bl.Web } fails { std.NotFound } {
+    let resp = bl.Web.respond(bl.Req.post("/session", ""))
+    let cookie = (resp.header("set-cookie") ?? "").split(";").get(0)?
+    Client { cookie, token: resp.body.split("\"").get(3)? }
+}
+
+priv fn send(client: Client, move req: bl.Req) -> bl.Resp needs { bl.Web } {
+    bl.Web.respond(req.with_header("cookie", client.cookie).with_header("x-csrf-token", client.token))
+}
+
+test "create, read, finish and delete a task" {
+    provide { TestWorld } {
+        sql.migrate(migrations())?
+        let me = sign_in()?
+        let made = send(me, bl.Req.post("/tasks", "{\"title\":\" ship it \"}"))
+        assert made.status == 201
+        assert made.body == "{\"id\":1,\"title\":\"ship it\",\"done\":false}"
+        assert (made.header("location") ?? "") == "/tasks/1"
+        assert send(me, bl.Req.post("/tasks/1/done", "")).body == "{\"id\":1,\"title\":\"ship it\",\"done\":true}"
+        assert bl.Web.respond(bl.Req.get("/tasks")).body == "[{\"id\":1,\"title\":\"ship it\",\"done\":true}]"
+        assert send(me, bl.Req.delete("/tasks/1")).status == 204
+        assert bl.Web.respond(bl.Req.get("/tasks/1")).status == 404
+        assert send(me, bl.Req.delete("/tasks/1")).status == 404
+    }
+}
+
+test "a deleted id is never handed out again" {
+    provide { TestWorld } {
+        sql.migrate(migrations())?
+        let me = sign_in()?
+        for title in ["a", "b", "c"] {
+            let _ = send(me, bl.Req.post("/tasks", "{\"title\":\"${title}\"}"))
+        }
+        let _ = send(me, bl.Req.delete("/tasks/3"))
+        assert send(me, bl.Req.post("/tasks", "{\"title\":\"d\"}")).body.contains("\"id\":4")
+        assert bl.Web.respond(bl.Req.get("/tasks/2")).body.contains("\"title\":\"b\"")
+    }
+}
+
+test "an empty title is a 422 naming the field, and a broken body a 400" {
+    provide { TestWorld } {
+        sql.migrate(migrations())?
+        let me = sign_in()?
+        let empty = send(me, bl.Req.post("/tasks", "{\"title\":\"  \"}"))
+        assert empty.status == 422
+        assert empty.body.contains("\"field\":\"title\"")
+        assert send(me, bl.Req.post("/tasks", "nope")).status == 400
+    }
+}
+
+test "changes without a session or token are refused" {
+    provide { TestWorld } {
+        sql.migrate(migrations())?
+        let me = sign_in()?
+        assert bl.Web.respond(bl.Req.post("/tasks", "{\"title\":\"x\"}")).status == 403
+        let no_token = bl.Req.post("/tasks", "{\"title\":\"x\"}").with_header("cookie", me.cookie)
+        assert bl.Web.respond(no_token).status == 403
+    }
+}
+
+test "signing out ends the session" {
+    provide { TestWorld } {
+        sql.migrate(migrations())?
+        let me = sign_in()?
+        assert send(me, bl.Req.delete("/session")).status == 204
+        assert send(me, bl.Req.post("/tasks", "{\"title\":\"x\"}")).status == 403
+    }
+}
+
+test "every response is traced and carries secure headers, errors included" {
+    provide { TestWorld } {
+        sql.migrate(migrations())?
+        for target in ["/healthz", "/nope", "/tasks/abc", "/tasks/99999999999999999999", "/tasks/18446744073709551615"] {
+            let resp = bl.Web.respond(bl.Req.get(target))
+            assert (resp.header("x-trace-id") ?? "").len() == 32
+            assert (resp.header("x-content-type-options") ?? "") == "nosniff"
+        }
+        assert bl.Web.respond(bl.Req.get("/tasks/abc")).status == 422
+        assert bl.Web.respond(bl.Req.new("PATCH", "/tasks/1")).status == 405
+    }
+}
+
+test "migrations run once" {
+    provide { TestWorld } {
+        assert sql.migrate(migrations())? == 1
+        assert sql.migrate(migrations())? == 0
+    }
+}

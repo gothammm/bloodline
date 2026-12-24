@@ -28,3 +28,8 @@ test "a response header cannot smuggle in another header" {
         assert !res.headers.contains("\r\nevil:")
     }
 }
+
+test "an address packs in network order" {
+    assert pack([127, 0, 0, 1]) == http.LOOPBACK
+    assert pack([0, 0, 0, 0]) == http.ANY_ADDR
+}

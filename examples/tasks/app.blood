@@ -1,0 +1,102 @@
+/// The application: which routes exist, what each requires, and what each does.
+namespace tasks
+
+@derive(Copy, Eq)
+priv enum Route {
+    Health
+    ListTasks
+    ShowTask
+    CreateTask
+    FinishTask
+    DeleteTask
+    StartSession
+    EndSession
+}
+
+priv fn router() -> bl.Router<Route> {
+    bl.Router.new<Route>()
+        .get("/healthz", .Health)
+        .get("/tasks", .ListTasks)
+        .get("/tasks/{id}", .ShowTask)
+        .post("/tasks", .CreateTask)
+        .post("/tasks/{id}/done", .FinishTask)
+        .delete("/tasks/{id}", .DeleteTask)
+        .post("/session", .StartSession)
+        .delete("/session", .EndSession)
+}
+
+/// Every request goes through these layers, outermost first.
+pub layer App: bl.Web needs { sql.Db, bl.Sessions, bl.Log, std.sys.Random } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.trace(req) { req =>
+            bl.access_log(req) { req =>
+                bl.secure_headers(req) { req =>
+                    bl.sessions(req) { req =>
+                        bl.recover(try handle(req))
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn handle(req: bl.Req) -> bl.Resp needs { sql.Db, bl.Sessions } fails { bl.Fail } {
+    bl.limit_body(req, 64 * 1024)?
+    let (route, req) = router().resolve(req)?
+    // Anyone may start a session or read. Every other change needs a session and its CSRF token.
+    if route != .StartSession {
+        bl.require_csrf(req)?
+    }
+    match route {
+        .Health => bl.Resp.text(200, "ok")
+        .ListTasks => bl.Resp.json(200, all_tasks()?)
+        .ShowTask => bl.Resp.json(200, find_task(task_id(req)?)?)
+        .CreateTask => create_task(req)?
+        .FinishTask => bl.Resp.json(200, finish_task(task_id(req)?)?)
+        .DeleteTask => {
+            delete_task(task_id(req)?)?
+            bl.Resp.empty(204)
+        }
+        .StartSession => start_session()?
+        .EndSession => end_session(req)?
+    }
+}
+
+@derive(std.Json)
+priv struct NewTask {
+    title: str
+}
+
+priv fn create_task(req: bl.Req) -> bl.Resp needs { sql.Db } fails { bl.Fail } {
+    let title = req.json<NewTask>()?.title.trim().clone()
+    if title == "" {
+        fail bl.invalid("title", "required")
+    }
+    let task = insert_task(title)?
+    bl.Resp.json(201, task).with_header("location", "/tasks/${task.id}")
+}
+
+@derive(std.Json)
+priv struct SessionStarted {
+    csrf_token: str
+}
+
+/// A guest session. A real app would check a password here first.
+priv fn start_session() -> bl.Resp needs { bl.Sessions } fails { bl.Fail } {
+    let session = bl.Sessions.create("guest")?
+    bl.Resp.json(201, SessionStarted { csrf_token: bl.csrf_token(session) }).with_session(session)
+}
+
+priv fn end_session(req: bl.Req) -> bl.Resp needs { bl.Sessions } fails { bl.Fail } {
+    bl.Sessions.destroy(bl.require_session(req)?.id)?
+    bl.Resp.empty(204).without_session()
+}
+
+/// SQLite ids are signed, so an id past `i64.MAX` cannot name a task.
+priv fn task_id(req: bl.Req) -> i64 fails { bl.Fail } {
+    let id = req.param_u64("id")?
+    if id > std.i64.MAX.to_u64() {
+        fail .NotFound
+    }
+    id.to_i64()
+}

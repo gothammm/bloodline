@@ -1,0 +1,72 @@
+/// Hot paths, run with `blood bench`.
+namespace bl.bench
+
+@derive(Copy)
+priv enum BenchRoute { Health, List, Create, Show, Latest, Reply, Post }
+
+priv fn bench_routes() -> bl.Router<BenchRoute> {
+    bl.Router.new<BenchRoute>()
+        .get("/health", .Health)
+        .get("/tasks", .List)
+        .post("/tasks", .Create)
+        .get("/tasks/{id}", .Show)
+        .get("/tasks/latest", .Latest)
+        .get("/tasks/{id}/replies/{reply}", .Reply)
+        .get("/users/{user}/posts/{post}", .Post)
+}
+
+/// A match with two parameters among seven routes.
+pub fn bench_route_hit(mut b: std.perf.Bencher) -> u64 {
+    let router = bench_routes()
+    let req = bl.Req.get("/tasks/42/replies/7")
+    let total: u64 = 0
+    while b.step() {
+        if (try router.resolve(req)).is_ok() {
+            total = total.wrapping_add(1)
+        }
+    }
+    total.black_box()
+}
+
+/// A path that matches nothing.
+pub fn bench_route_miss(mut b: std.perf.Bencher) -> u64 {
+    let router = bench_routes()
+    let req = bl.Req.get("/no/such/path")
+    let total: u64 = 0
+    while b.step() {
+        if (try router.resolve(req)).is_err() {
+            total = total.wrapping_add(1)
+        }
+    }
+    total.black_box()
+}
+
+/// Secure headers and recover around a small response.
+pub fn bench_layers(mut b: std.perf.Bencher) -> u64 {
+    let req = bl.Req.get("/tasks")
+    let total: u64 = 0
+    while b.step() {
+        let resp = bl.secure_headers(req) { _ => bl.recover(.Ok(bl.Resp.text(200, "ok"))) }
+        total = total.wrapping_add(resp.status.to_u64())
+    }
+    total.black_box()
+}
+
+/// A 422 with one field error.
+pub fn bench_error_body(mut b: std.perf.Bencher) -> u64 {
+    let total: u64 = 0
+    while b.step() {
+        total = total.wrapping_add(bl.invalid("email", "required").to_resp().body.len())
+    }
+    total.black_box()
+}
+
+/// The ETag of a 4 KB file.
+pub fn bench_etag_4k(mut b: std.perf.Bencher) -> u64 {
+    let body = "x".repeat(4096)
+    let total: u64 = 0
+    while b.step() {
+        total = total.wrapping_add(bl.etag_of(body).len())
+    }
+    total.black_box()
+}
