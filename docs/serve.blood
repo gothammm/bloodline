@@ -93,7 +93,7 @@ test "pages, assets and missing pages" {
 }
 
 test "addresses parse strictly" {
-    assert parse_address("100.93.113.98") == .Some([100, 93, 113, 98])
+    assert parse_address("10.0.0.7") == .Some([10, 0, 0, 7])
     for text in ["", "1.2.3", "1.2.3.4.5", "1.2.3.256", "a.b.c.d"] {
         assert parse_address(text).is_none()
     }
