@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+# A newer push replaces a run that is still waiting for a Mac.
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: macos-15 # Apple silicon, which Blood needs
@@ -32,30 +37,3 @@ jobs:
 
       - name: Check
         run: sh scripts/check.sh
-
-  # Publishes the documentation from main, once everything above has passed.
-  docs:
-    needs: check
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    concurrency:
-      group: pages
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    steps:
-      - uses: actions/checkout@v5
-      - id: pages
-        uses: actions/configure-pages@v5
-      - name: Build the documentation
-        run: python3 docs/build.py "${{ steps.pages.outputs.base_path }}"
-      - uses: actions/upload-pages-artifact@v4
-        with:
-          path: docs/site
-      - id: deploy
-        uses: actions/deploy-pages@v4
