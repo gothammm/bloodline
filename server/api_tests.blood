@@ -1,0 +1,135 @@
+namespace bl.server
+
+@derive(std.Json)
+pub struct ApiTask {
+    id: u64
+    title: str
+}
+
+@derive(std.Json)
+pub struct ApiNewTask {
+    title: str
+}
+
+pub enum ApiProblem {
+    Missing
+}
+
+impl http.Status for ApiProblem {
+    fn status(e: Self) -> u16 {
+        match e {
+            ApiProblem.Missing => 404
+        }
+    }
+}
+
+@derive(http.Api)
+pub service ApiTasks {
+    @http.get(path: "/tasks/{id}")
+    fn show(id: u64) -> ApiTask fails { ApiProblem }
+
+    @http.get(path: "/tasks/latest")
+    fn latest() -> ApiTask
+
+    @http.get(path: "/tasks")
+    fn list(limit: Option<u64>) -> Vec<ApiTask>
+
+    @http.post(path: "/tasks", status: 201)
+    fn create(input: ApiNewTask) -> ApiTask fails { http.Answered }
+
+    @http.delete(path: "/tasks/{id}")
+    fn remove(id: u64)
+}
+
+priv layer ApiTasksLive: ApiTasks {
+    fn show(id: u64) -> ApiTask fails { ApiProblem } {
+        if id == 0 {
+            fail ApiProblem.Missing
+        }
+        ApiTask { id, title: "first" }
+    }
+
+    fn latest() -> ApiTask {
+        ApiTask { id: 9, title: "newest" }
+    }
+
+    fn list(limit: Option<u64>) -> Vec<ApiTask> {
+        [ApiTask { id: limit ?? 0, title: "limit" }]
+    }
+
+    fn create(input: ApiNewTask) -> ApiTask fails { http.Answered } {
+        if input.title == "" {
+            fail refuse(bl.invalid("title", "required"))
+        }
+        ApiTask { id: 10, title: input.title.clone() }
+    }
+
+    fn remove(_id: u64) {}
+}
+
+priv fn ask(req: bl.Req) -> bl.Resp needs { Api } {
+    bl.recover(try Api.respond(req))
+}
+
+test "annotated routes answer with typed arguments and JSON" {
+    provide { ApiTasksLive, ApiTasks.App, Api.Live } {
+        let shown = ask(bl.Req.get("/tasks/42"))
+        assert shown.status == 200
+        assert shown.body == "{\"id\":42,\"title\":\"first\"}"
+        assert (shown.header("content-type") ?? "").starts_with("application/json")
+        assert ask(bl.Req.get("/tasks/latest")).body.contains("newest")
+        assert ask(bl.Req.get("/tasks?limit=5")).body.contains("\"id\":5")
+        assert ask(bl.Req.post("/tasks", "{\"title\":\"é\"}")).body == "{\"id\":10,\"title\":\"é\"}"
+        assert ask(bl.Req.post("/tasks", "{\"title\":\"x\"}")).status == 201
+        assert ask(bl.Req.delete("/tasks/1")).body == ""
+    }
+}
+
+test "annotated routes fail in the same shape as any other handler" {
+    provide { ApiTasksLive, ApiTasks.App, Api.Live } {
+        for target in ["/tasks/0", "/tasks/abc", "/nope"] {
+            assert ask(bl.Req.get(target)).body == bl.Fail.NotFound.to_resp().body
+        }
+        let wrong = ask(bl.Req.new("PATCH", "/tasks/1"))
+        assert wrong.status == 405
+        assert (wrong.header("allow") ?? "").contains("DELETE")
+        let missing = ask(bl.Req.post("/tasks", "{}"))
+        assert missing.status == 422
+        assert missing.body == "{\"error\":\"validation\",\"fields\":[{\"field\":\"title\",\"message\":\"expected str\"}]}"
+        let refused = ask(bl.Req.post("/tasks", "{\"title\":\"\"}"))
+        assert refused.status == 422
+        assert refused.body.contains("\"message\":\"required\"")
+        let broken = ask(bl.Req.post("/tasks", "{"))
+        assert broken.status == 400 || broken.status == 422
+        assert broken.body.starts_with("{\"error\":")
+    }
+}
+
+test "headers about the original transfer do not confuse the parser" {
+    provide { ApiTasksLive, ApiTasks.App, Api.Live } {
+        let req = bl.Req.post("/tasks", "{\"title\":\"x\"}")
+            .with_header("Transfer-Encoding", "chunked")
+            .with_header("Content-Length", "3")
+            .with_header("Expect", "100-continue")
+            .with_header("x-a", "1\r\nx-b: 2")
+        assert ask(req).status == 201
+    }
+}
+
+test "a request that is not valid HTTP is a 400" {
+    provide { ApiTasksLive, ApiTasks.App, Api.Live } {
+        assert ask(bl.Req.get("/tasks/1 HTTP/1.1\r\nx: y\r\n\r\n")).status == 400
+        assert ask(bl.Req.new("NOPE", "/tasks")).status >= 400
+    }
+}
+
+test "the TypeScript client comes from the annotations" {
+    let out = typescript("Tasks", ApiTasks.contract())?
+    for line in [
+        "export function useShowTasks(id: number)",
+        "export function useCreateTasks()",
+        "client.delete(`/tasks/$${encodeURIComponent(id)}`)",
+    ] {
+        assert out.contains(line)
+    }
+}

@@ -20,7 +20,7 @@ ROOT = DOCS.parent
 SITE = DOCS / "site"
 
 NAV = [
-    ("Learn", ["start", "routing", "handlers", "layers"]),
+    ("Learn", ["start", "api", "routing", "handlers", "layers"]),
     ("Build", ["sessions", "files", "typescript", "testing"]),
     ("Run", ["operations", "limits", "upgrading"]),
     ("Example", ["tasks"]),
@@ -75,7 +75,7 @@ WORDS = {
     "sh": "export curl blood",
 }
 TOKEN = {
-    "blood": r'(?P<c>//[^\n]*)|(?P<s>"(?:\\.|[^"\\])*")|(?P<a>@[\w.]+)|(?P<n>\b\d[\d_]*\b)|(?P<t>\b[A-Z]\w*)|(?P<w>\b[a-z_]\w*\b)',
+    "blood": r'(?P<c>//[^\n]*)|(?P<s>"(?:\\.|[^"\\])*")|(?P<a>@[\w.]+)|(?P<n>\b\d[\d_]*\b)|(?P<t>\b[A-Z]\w*)|(?P<w>(?<!\.)\b[a-z_]\w*\b)',
     "ts": r'(?P<c>//[^\n]*)|(?P<s>"[^"\n]*"|`[^`]*`)|(?P<n>\b\d+\b)|(?P<w>\b[a-zA-Z_]\w*\b)',
     "sh": r"(?P<c>(?m:^#[^\n]*))|(?P<s>\"[^\"]*\"|'[^']*')|(?P<w>\b[a-z]+\b)",
     "json": r'(?P<s>"(?:\\.|[^"\\])*")|(?P<n>\b\d+\b)',
@@ -108,7 +108,9 @@ def inline(text):
     parts = re.split(r"(`[^`]+`)", text)
     for i, part in enumerate(parts):
         if i % 2:
-            parts[i] = f"<code>{html.escape(part[1:-1])}</code>"
+            # Short names stay on one line; long ones may wrap.
+            short = ' class="short"' if len(part) <= 20 else ""
+            parts[i] = f"<code{short}>{html.escape(part[1:-1])}</code>"
             continue
         part = html.escape(part, quote=False)
         part = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", part)
@@ -124,7 +126,7 @@ LINKS = []
 def link(target):
     if re.match(r"https?:", target):
         return target
-    LINKS.append(target)
+    LINKS.append(target.removeprefix("/") or "index")
     return target
 
 
@@ -133,6 +135,8 @@ def code_block(info, body):
     caption = source
     if lang == "blood" and source:
         body, caption = fill(source)
+    if caption.endswith(".blood"):
+        lang = "blood"
     head = f'<figcaption>{html.escape(caption)}</figcaption>' if caption else ""
     return f'<figure class="code">{head}<pre tabindex="0"><code>{highlight(body, lang)}</code></pre></figure>'
 
@@ -161,9 +165,9 @@ def render(text):
             while i < len(lines) and lines[i].startswith("|"):
                 rows.append(cells(lines[i]))
                 i += 1
-            head = "".join(f"<th>{inline(c)}</th>" for c in rows[0])
+            head = "".join(f'<th scope="col">{inline(c)}</th>' for c in rows[0])
             body = "".join("<tr>" + "".join(f"<td>{inline(c)}</td>" for c in r) + "</tr>" for r in rows[2:])
-            out.append(f'<div class="table"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>')
+            out.append(f'<div class="table" tabindex="0"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>')
         elif line.startswith("- "):
             items = []
             while i < len(lines) and lines[i].startswith("- "):
@@ -192,12 +196,15 @@ def load(slug):
 
 
 def nav(current):
+    # Links start with / because the 404 page is served at any depth.
     out = []
     for group, slugs in NAV:
-        items = "".join(
-            f'<li><a href="{s}"{" aria-current=page" if s == current else ""}>{html.escape(load(s)[0])}</a></li>'
-            for s in slugs)
-        out.append(f"<h2>{group}</h2><ul>{items}</ul>")
+        items = []
+        for slug in slugs:
+            name = load(slug)[0].removeprefix(f"{group}: ")
+            here = ' aria-current="page"' if slug == current else ""
+            items.append(f'<li><a href="/{slug}"{here}>{html.escape(name[0].upper() + name[1:])}</a></li>')
+        out.append(f'<p>{group}</p><ul aria-label="{group}">{"".join(items)}</ul>')
     return "".join(out)
 
 
@@ -206,9 +213,9 @@ def pager(slug):
         return ""
     i, out = ORDER.index(slug), []
     if i > 0:
-        out.append(f'<a rel="prev" href="{ORDER[i - 1]}"><span>Previous</span>{html.escape(load(ORDER[i - 1])[0])}</a>')
+        out.append(f'<a rel="prev" href="/{ORDER[i - 1]}"><span>Previous</span>{html.escape(load(ORDER[i - 1])[0])}</a>')
     if i + 1 < len(ORDER):
-        out.append(f'<a rel="next" href="{ORDER[i + 1]}"><span>Next</span>{html.escape(load(ORDER[i + 1])[0])}</a>')
+        out.append(f'<a rel="next" href="/{ORDER[i + 1]}"><span>Next</span>{html.escape(load(ORDER[i + 1])[0])}</a>')
     return f'<nav class="pager" aria-label="More pages">{"".join(out)}</nav>'
 
 
@@ -217,7 +224,7 @@ def page(slug, title, lead, body, toc):
     aside = ""
     if len(toc) > 1 and slug != "index":
         items = "".join(f'<li><a href="#{a}">{inline(t)}</a></li>' for a, t in toc)
-        aside = f'<nav class="toc" aria-label="On this page"><h2>On this page</h2><ul>{items}</ul></nav>'
+        aside = f'<nav class="toc" aria-label="On this page"><p>On this page</p><ul>{items}</ul></nav>'
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -233,12 +240,12 @@ def page(slug, title, lead, body, toc):
 <a class="skip" href="#main">Skip to content</a>
 <header class="bar">
 <a class="brand" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3v9a7 7 0 0 0 14 0V3"/><circle cx="12" cy="19" r="2.5"/></svg>Bloodline</a>
-<div class="search"><input id="search" type="search" placeholder="Search" aria-label="Search the docs" autocomplete="off"><ol id="results" hidden></ol></div>
+<div class="search"><input id="search" type="search" placeholder="Search" aria-label="Search the docs" aria-keyshortcuts="/" autocomplete="off"><ol id="results" hidden></ol></div>
 <button id="theme" type="button">Theme</button>
-<button id="menu" type="button" aria-expanded="false" aria-controls="nav">Menu</button>
+<button id="menu" type="button" popovertarget="nav">Menu</button>
 </header>
 <div class="frame">
-<nav class="side" id="nav" aria-label="Documentation">{nav(slug)}</nav>
+<nav class="side" id="nav" popover aria-label="Documentation">{nav(slug)}</nav>
 <main id="main">
 <h1>{html.escape(title)}</h1>
 <p class="lead">{inline(lead)}</p>
@@ -258,7 +265,7 @@ def main():
     index, anchors = [], {}
     for slug in ["index", *ORDER, "404"]:
         if slug == "404":
-            title, lead, source = "Page not found", "There is nothing at this address. Try the search, or start from the menu.", ""
+            title, lead, source = "Page not found", "There is nothing at this address.", "Go to the [home page](/) or [Getting started](/start)."
         else:
             title, lead, source = load(slug)
         body, toc = render(source)
@@ -268,7 +275,9 @@ def main():
             index.append({"t": title, "u": slug, "x": lead})
             for part in re.split(r"^## ", re.sub(r"```.*?```", "", source, flags=re.S), flags=re.M)[1:]:
                 heading, _, rest = part.partition("\n")
-                index.append({"t": heading, "p": title, "u": f"{slug}#{slugify(heading)}", "x": re.sub(r"[`*|>\[\]]|\(\S+?\)|---", "", rest).split("\n\n")[0:3]})
+                plain = re.sub(r"\[(.+?)\]\(\S+?\)", r"\1", rest)
+                plain = re.sub(r"^(- |> |\|[-|]+$)|[`*|]", "", plain, flags=re.M)
+                index.append({"t": heading, "p": title, "u": f"{slug}#{slugify(heading)}", "x": plain.split("\n\n")[0:3]})
     for entry in index:
         if isinstance(entry["x"], list):
             entry["x"] = " ".join(" ".join(entry["x"]).split())

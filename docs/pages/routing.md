@@ -1,6 +1,8 @@
 title: Routing
 lead: Routes are values of your own enum, so the compiler tells you when one has no handler.
 
+For a JSON API, start with [annotations](api). Use this router for pages, files, cookies, and anything else where you want the whole request.
+
 ## Declare the routes
 
 ```blood router

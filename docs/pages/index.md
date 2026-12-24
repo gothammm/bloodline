@@ -30,6 +30,8 @@ A request passes through the layers you list and reaches your handler, and the r
 
 **[Layers](layers)** wrap the rest of the request. They always produce a response, so any layer can go around any other.
 
+Building a JSON API? [Annotate a service](api), and its routes, decoding and TypeScript client follow from one definition.
+
 ## Tests without a server
 
 In Blood, the disk, the clock and the network are services that a test can replace. A Bloodline app is one function from request to response, so its tests need no sockets, no disk and no waiting.

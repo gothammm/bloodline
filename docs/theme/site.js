@@ -17,9 +17,18 @@ document.addEventListener("DOMContentLoaded", () => {
   })
   label()
 
-  $("menu").addEventListener("click", () => {
-    $("menu").setAttribute("aria-expanded", $("nav").classList.toggle("open"))
-  })
+  // The menu is a native popover. Close it when the window grows into the sidebar layout.
+  matchMedia("(max-width: 52rem)").addEventListener("change", () => $("nav").hidePopover?.())
+
+  // Mark the section being read in "On this page".
+  const toc = [...document.querySelectorAll(".toc a")]
+  const heads = toc.map((a) => document.getElementById(a.hash.slice(1)))
+  const mark = () => {
+    const end = innerHeight + scrollY >= root.scrollHeight - 2
+    const at = end ? heads.length - 1 : heads.findLastIndex((h) => h.getBoundingClientRect().top < 120)
+    toc.forEach((a, i) => i === at ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current"))
+  }
+  if (toc.length) { addEventListener("scroll", mark, { passive: true }); mark() }
 
   // The clipboard API only exists on HTTPS and localhost, so fall back to selecting the text.
   for (const figure of document.querySelectorAll(".code")) {
@@ -73,12 +82,17 @@ document.addEventListener("DOMContentLoaded", () => {
     list.hidden = false
   }
   input.addEventListener("input", show)
-  input.addEventListener("focus", show)
-  document.addEventListener("click", (e) => { if (!e.target.closest(".search")) list.hidden = true })
+  input.addEventListener("click", show)
+  document.addEventListener("click", (e) => { if (!e.target.closest(".search") || e.target.closest("a")) list.hidden = true })
+  document.addEventListener("focusin", (e) => { if (!e.target.closest(".search")) list.hidden = true })
   document.addEventListener("keydown", (e) => {
     const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)
     if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey) { e.preventDefault(); input.focus() }
-    if (e.key === "Escape") { list.hidden = true; input.blur() }
+    if (e.key === "Escape" && !list.hidden) {
+      if (list.contains(document.activeElement)) input.focus()
+      list.hidden = true
+    }
+    if (e.key === "ArrowDown" && list.hidden && document.activeElement === input) show()
     if (list.hidden || !["ArrowDown", "ArrowUp"].includes(e.key)) return
     const links = [...list.querySelectorAll("a")], at = links.indexOf(document.activeElement)
     if (!links.length) return

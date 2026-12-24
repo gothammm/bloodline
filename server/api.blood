@@ -1,0 +1,131 @@
+/// Runs a service annotated with `@derive(http.Api)` inside Bloodline's layers and guards.
+///
+///   provide { TasksLive, TasksApi.App, bl.server.Api.Live, App } { ... }
+///
+///   bl.server.Api.respond(req)?      // in App, after its guards
+///
+/// `http` matches the route, decodes the arguments and encodes the result. Its failures become
+/// `bl.Fail`, so annotated and hand-routed endpoints answer errors in the same shape.
+namespace bl.server
+
+pub service Api {
+    /// Answers from the annotated service, or fails as `bl.Router.resolve` does.
+    fn respond(req: bl.Req) -> bl.Resp fails { bl.Fail }
+}
+
+/// Builds the route table once, when it is provided. Two routes that clash stop it there.
+pub layer Api.Live: Api needs { http.App } fails { http.RouteConflict } {
+    let router: http.Router = http.compile_app()?
+
+    fn respond(req: bl.Req) -> bl.Resp fails { bl.Fail } {
+        let wire = to_wire(req)
+        let scan: u64 = 0
+        let http.Parsed.Whole(head) = http.next_request(wire, mut scan, wire.len()) else {
+            fail .BadRequest
+        }
+        let incoming = http.Request.from_wire(head, move wire)
+        read_response(http.dispatch(router, mut incoming))?
+    }
+}
+
+/// Fails an annotated operation with a Bloodline failure: `fail bl.server.refuse(.Conflict)`.
+/// The operation declares `fails { http.Answered }`.
+pub fn refuse(failure: bl.Fail) -> http.Answered {
+    http.Answered { answer: write_response(failure.to_resp()) }
+}
+
+/// The TypeScript client for an annotated service, from the same definition that serves it:
+/// `bl.server.typescript("Tasks", TasksApi.contract())`.
+pub fn typescript(service: str, contract: http.ApiContract) -> str fails { bl.tsgen.Error } {
+    let ops: Vec<bl.tsgen.Op> = []
+    for endpoint in contract.endpoints {
+        ops.push(bl.tsgen.Op {
+            method: method_name(endpoint.method).clone()
+            name: endpoint.operation.clone()
+            path: endpoint.path.clone()
+        })
+    }
+    bl.tsgen.client(service, ops)?
+}
+
+/// The request as HTTP/1.1 text. The body is already whole, so the headers that described how it
+/// arrived are replaced by its length.
+priv fn to_wire(req: bl.Req) -> std.bytes.Bytes {
+    let query = if req.raw_query == "" { "" } else { "?${req.raw_query}" }
+    let out = std.bytes.Bytes.new()
+    out.push_str("${req.method} ${req.path}${query} HTTP/1.1\r\n")
+    if req.header("host").is_none() {
+        out.push_str("host: localhost\r\n")
+    }
+    for pair in req.headers {
+        if !describes_transfer(pair.0) && !breaks_line(pair.0) && !breaks_line(pair.1) {
+            out.push_str("${pair.0}: ${pair.1}\r\n")
+        }
+    }
+    if req.body != "" {
+        out.push_str("content-length: ${req.body.len()}\r\n")
+    }
+    out.push_str("\r\n")
+    out.push_str(req.body)
+    out
+}
+
+priv fn describes_transfer(name: str) -> bool {
+    let names: Vec<str> = ["content-length", "transfer-encoding", "trailer", "expect", "connection", "upgrade"]
+    names.contains(std.text.lower(name))
+}
+
+priv fn breaks_line(text: str) -> bool {
+    text.contains("\r") || text.contains("\n")
+}
+
+priv fn read_response(res: http.Response) -> bl.Resp fails { bl.Fail } {
+    let body = std.text.from_utf8_slice(res.body.as_bytes()) catch {
+        // `Resp` carries text only.
+        _ => fail .Internal
+    }
+    // A JSON answer was chosen by the service. Any other error is `http`'s own.
+    if res.status >= 400 && res.content_type != "application/json" {
+        if failure_of(res.status, body, res.header("allow") ?? "") is .Some(failure) {
+            fail failure.clone()
+        }
+    }
+    let out = bl.Resp { status: res.status, body, headers: parse_headers(res.headers) }
+    if res.content_type == "" { out } else { out.with_header("content-type", res.content_type) }
+}
+
+/// What `http` reports about a JSON body or a parameter that does not fit.
+@derive(std.Json)
+priv struct Problem {
+    field: Option<str> = .None
+    expected: Option<str> = .None
+}
+
+priv fn failure_of(status: u16, body: str, allow: str) -> Option<bl.Fail> {
+    match status {
+        400 => .Some(.BadRequest)
+        401 => .Some(.Unauthorized)
+        403 => .Some(.Forbidden)
+        404 => .Some(.NotFound)
+        405 => .Some(.MethodNotAllowed(allow.clone()))
+        409 => .Some(.Conflict)
+        413 => .Some(.PayloadTooLarge)
+        415 => .Some(.UnsupportedMediaType)
+        422 => .Some(invalid_body(body))
+        429 => .Some(.TooManyRequests)
+        500 => .Some(.Internal)
+        501 => .Some(.NotImplemented)
+        502 => .Some(.BadGateway)
+        503 => .Some(.ServiceUnavailable)
+        504 => .Some(.GatewayTimeout)
+        _ => .None
+    }
+}
+
+priv fn invalid_body(body: str) -> bl.Fail {
+    let problem = std.json.decode<Problem>(body) ?? Problem {}
+    match problem.field {
+        .Some(field) => bl.invalid(field, "expected ${problem.expected ?? "another value"}")
+        .None => .BadRequest
+    }
+}
