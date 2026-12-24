@@ -29,10 +29,12 @@ pub fn trace(req: Req, next: Req -> Resp from { next }) -> Resp needs { std.sys.
     resp.with_header("x-trace-id", trace_id)
 }
 
-/// Writes one line per request: `GET /tasks -> 200 trace=...`
+/// Writes one line per request: `GET /tasks -> 200 trace=...`. The trace id is there when the
+/// `trace` layer is outside this one.
 pub fn access_log(req: Req, next: Req -> Resp from { next }) -> Resp needs { Log } {
     let resp = next(req)
-    Log.line("${req.method} ${req.path} -> ${resp.status} trace=${req.trace_id}")
+    let trace = if req.trace_id == "" { "" } else { " trace=${req.trace_id}" }
+    Log.line("${req.method} ${req.path} -> ${resp.status}${trace}")
     resp
 }
 

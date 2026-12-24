@@ -1,5 +1,5 @@
 Workspace {
-    members: ["core", "server", "examples/tasks", "examples/guide", "docs"]
+    members: ["core", "server", "examples/tasks", "examples/guide", "examples/api", "docs"]
     grants: [
         // The HTTP stack: timers, TLS root certificates and sockets.
         Grant { via: ["http", "schedule"], caps: [.Clock] }

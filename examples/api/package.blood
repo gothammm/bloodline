@@ -1,0 +1,10 @@
+/// A JSON API built with annotations. Its samples appear in docs/pages/api.md.
+Package {
+    name: "api"
+    version: "0.2.0"
+    entry: "api.main"
+    deps: [
+        Dep { name: "bloodline", source: .Path { path: "../../core" } }
+        Dep { name: "bloodline_server", source: .Path { path: "../../server" }, caps: [.Clock, .Fs, .Net, .Scheduler, .Random, .Process] }
+    ]
+}

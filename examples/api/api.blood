@@ -1,4 +1,4 @@
-namespace guide.api
+namespace api
 
 // docs: api-service
 @derive(std.Json)

@@ -70,3 +70,10 @@ test "a line break in the path cannot forge a log line" {
         assert std.sys.Fs.read_text("bloodline.log")? == "GET /x  GET /admin -> 200 trace=t1\n"
     }
 }
+
+test "the access log leaves out a trace id it does not have" {
+    provide { std.sys.MemFs, Log.File } {
+        let _ = access_log(Req.get("/health")) { _ => Resp.empty(200) }
+        assert std.sys.Fs.read_text("bloodline.log")? == "GET /health -> 200\n"
+    }
+}
