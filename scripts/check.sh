@@ -8,4 +8,11 @@ blood check
 blood lint core server
 blood test
 python3 docs/build.py
-blood build docs.main -o bin/docs
+
+# `blood check` and `blood test` can both pass on a `main` that does not build, so build them all.
+# One at a time: nothing says that two blood commands can safely share one store.
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+for entry in hello.main api.main tasks.main docs.main; do
+    blood build "$entry" -o "$out/${entry%.main}"
+done

@@ -67,7 +67,8 @@ blood build docs.main -o bin/docs && bin/docs
 |---|---|
 | `core/` | the framework: requests, responses, routing, layers, guards, sessions, files, supervision |
 | `server/` | runs an app on Blood's HTTP server |
-| `examples/guide/` | every Blood sample in the documentation, with tests |
-| `examples/tasks/` | the example app |
+| `examples/guide/` | the Blood samples in the documentation, with tests |
+| `examples/api/` | a JSON API built with annotations |
+| `examples/tasks/` | the example app, with SQLite and sessions |
 | `docs/` | the documentation: pages, theme, build script and server |
 | `scripts/` | the check script |
