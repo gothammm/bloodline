@@ -4,3 +4,10 @@ __pycache__/
 .DS_Store
 access.log
 spans.log
+docs/site/
+sessions/
+*.db
+*.db-wal
+*.db-shm
+bloodline.log
+bin/

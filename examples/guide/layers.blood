@@ -1,0 +1,78 @@
+namespace guide.layers
+
+priv fn handle(req: bl.Req) -> bl.Resp fails { bl.Fail } {
+    bl.limit_body(req, 1024)?
+    if req.path != "/" {
+        fail .NotFound
+    }
+    bl.Resp.text(200, "hi")
+}
+
+// docs: stack
+pub layer App: bl.Web needs { bl.Sessions, bl.Log, std.sys.Random } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.trace(req) { req =>
+            bl.access_log(req) { req =>
+                bl.secure_headers(req) { req =>
+                    bl.sessions(req) { req =>
+                        bl.recover(try handle(req))
+                    }
+                }
+            }
+        }
+    }
+}
+// docs: end
+
+// docs: own-layer
+/// Tells caches how long they may keep a successful GET.
+pub fn cache_for(req: bl.Req, seconds: u64, next: bl.Req -> bl.Resp from { next }) -> bl.Resp {
+    let resp = next(req)
+    if req.method == "GET" && resp.status == 200 {
+        return resp.with_default_header("cache-control", "max-age=${seconds}")
+    }
+    resp
+}
+// docs: end
+
+// docs: own-guard
+/// 403 unless the session belongs to an admin.
+pub fn require_admin(req: bl.Req) fails { bl.Fail } {
+    let session = bl.require_session(req)?
+    if session.data != "admin" {
+        fail .Forbidden
+    }
+}
+// docs: end
+
+// docs: guarded
+priv fn delete_everything(req: bl.Req) -> bl.Resp fails { bl.Fail } {
+    bl.require_csrf(req)?
+    require_admin(req)?
+    bl.Resp.empty(204)
+}
+// docs: end
+
+test "the full stack answers" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, bl.Sessions.File, bl.Log.Off, App } {
+        assert bl.Web.respond(bl.Req.get("/")).status == 200
+        assert bl.Web.respond(bl.Req.get("/x")).status == 404
+        assert (bl.Web.respond(bl.Req.get("/x")).header("x-frame-options") ?? "") == "DENY"
+    }
+}
+
+test "a layer of your own" {
+    let ok = cache_for(bl.Req.get("/"), 60) { req => bl.recover(try handle(req)) }
+    assert (ok.header("cache-control") ?? "") == "max-age=60"
+    let missing = cache_for(bl.Req.get("/x"), 60) { req => bl.recover(try handle(req)) }
+    assert missing.header("cache-control").is_none()
+}
+
+test "a guard of your own" {
+    let session = bl.Session { id: "0123456789abcdef0123456789abcdef", data: "admin" }
+    let req = bl.Req { session: .Some(session.clone()), ..bl.Req.delete("/") }.with_header("x-csrf-token", bl.csrf_token(session))
+    assert bl.recover(try delete_everything(req)).status == 204
+    let guest = bl.Req { session: .Some(bl.Session { data: "guest", ..session.clone() }), ..req.clone() }
+    assert bl.recover(try delete_everything(guest)).status == 403
+    assert bl.recover(try delete_everything(bl.Req.delete("/"))).status == 403
+}

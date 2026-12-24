@@ -1,0 +1,32 @@
+// docs: hello
+namespace hello
+
+pub layer App: bl.Web needs { bl.Log } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.access_log(req) { req =>
+            bl.recover(try handle(req))
+        }
+    }
+}
+
+priv fn handle(req: bl.Req) -> bl.Resp fails { bl.Fail } {
+    let name = req.query("name") ?? "world"
+    bl.Resp.text(200, "Hello, ${name}!")
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict } {
+    provide { bl.Log.Stderr, App } {
+        bl.server.serve(8080)?
+    }
+}
+// docs: end
+
+// docs: hello-test
+test "greets by name" {
+    provide { bl.Log.Off, App } {
+        let resp = bl.Web.respond(bl.Req.get("/?name=Ada"))
+        assert resp.status == 200
+        assert resp.body == "Hello, Ada!"
+    }
+}
+// docs: end

@@ -1,0 +1,100 @@
+/// Serves `docs/site`. Run it from the top of the repository:
+///
+///   docs [ADDRESS] [PORT]      defaults to 127.0.0.1 8090
+namespace docs
+
+const SITE: str = "docs/site"
+
+pub layer Site: bl.Web needs { std.sys.Fs, bl.Log, std.sys.Random } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.trace(req) { req =>
+            bl.access_log(req) { req =>
+                bl.secure_headers(req) { req =>
+                    bl.recover(try page(req))
+                }
+            }
+        }
+    }
+}
+
+/// `/routing` is `routing.html`. Anything missing gets the site's own 404 page.
+priv fn page(req: bl.Req) -> bl.Resp needs { std.sys.Fs } fails { bl.Fail } {
+    if req.method != "GET" && req.method != "HEAD" {
+        fail .MethodNotAllowed("GET, HEAD")
+    }
+    let path = req.path[1..].clone()
+    let file = if path == "" || path.contains(".") { path } else { "${path}.html" }
+    let resp = bl.serve_file(SITE, file, req) catch {
+        bl.Fail.NotFound => missing_page()?
+        _ => ?
+    }
+    resp.with_header("cache-control", "no-cache")
+}
+
+priv fn missing_page() -> bl.Resp needs { std.sys.Fs } fails { bl.Fail } {
+    let resp = bl.serve_file(SITE, "404.html", bl.Req.get("/"))?
+    bl.Resp { status: 404, ..resp }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let address = parse_address(args.get_cloned(0) ?? "127.0.0.1")
+        let port = std.num.parse_u64(args.get_cloned(1) ?? "8090") ?? 0
+        if address.is_none() || port == 0 || port > 65_535 {
+            std.sys.Stdio.eprintln("usage: docs [ADDRESS] [PORT]")
+            return 2
+        }
+        provide { bl.Log.Stderr, Site } {
+            try {
+                bl.server.serve_on(address ?? [127, 0, 0, 1], port.to_u16())?
+                0
+            } catch {
+                _ => {
+                    std.sys.Stdio.eprintln("docs: cannot listen on that address and port")
+                    1
+                }
+            }
+        }
+    }
+}
+
+priv fn parse_address(text: str) -> Option<[u8; 4]> {
+    let parts = text.split(".")
+    if parts.len() != 4 {
+        return .None
+    }
+    let out: [u8; 4] = [0, 0, 0, 0]
+    for i in 0..4 {
+        let part = std.num.parse_u64(parts[i]) ?? return .None
+        if part > 255 {
+            return .None
+        }
+        out[i] = part.to_u8()
+    }
+    .Some(out)
+}
+
+test "pages, assets and missing pages" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, bl.Log.Off, Site } {
+        std.sys.Fs.make_dir_all(SITE)?
+        std.sys.write_text("docs/site/index.html", "home")?
+        std.sys.write_text("docs/site/routing.html", "routing")?
+        std.sys.write_text("docs/site/style.css", "css")?
+        std.sys.write_text("docs/site/404.html", "missing")?
+        assert bl.Web.respond(bl.Req.get("/")).body == "home"
+        assert bl.Web.respond(bl.Req.get("/routing")).body == "routing"
+        assert bl.Web.respond(bl.Req.get("/style.css")).body == "css"
+        let missing = bl.Web.respond(bl.Req.get("/nope").with_header("range", "bytes=0-1"))
+        assert missing.status == 404
+        assert missing.body == "missing"
+        assert bl.Web.respond(bl.Req.post("/", "")).status == 405
+    }
+}
+
+test "addresses parse strictly" {
+    assert parse_address("100.93.113.98") == .Some([100, 93, 113, 98])
+    for text in ["", "1.2.3", "1.2.3.4.5", "1.2.3.256", "a.b.c.d"] {
+        assert parse_address(text).is_none()
+    }
+}

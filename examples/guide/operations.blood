@@ -1,0 +1,74 @@
+namespace guide.operations
+
+// docs: files
+priv fn assets(req: bl.Req) -> bl.Resp needs { std.sys.Fs } fails { bl.Fail } {
+    let path = req.path[1..].clone()
+    bl.serve_file("public", path, req)?
+}
+// docs: end
+
+// docs: spans
+priv fn load_dashboard(req: bl.Req) -> bl.Resp needs { bl.Log } {
+    let span = req.span()
+    span.child(1).record("load tasks")
+    span.child(2).record("load user")
+    bl.Resp.text(200, "dashboard")
+}
+// docs: end
+
+priv struct Mailer {
+    sent: u64 = 0
+}
+
+priv fn send_next(mut mailer: Mailer) -> Result<(), bl.Fail> {
+    mailer.sent += 1
+    if mailer.sent < 3 { .Err(.ServiceUnavailable) } else { .Ok(()) }
+}
+
+// docs: supervise
+priv fn run_mailer(mut mailer: Mailer) -> bl.Outcome needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    let policy = bl.RestartPolicy { max_restarts: 5, backoff_ms: 100, max_backoff_ms: 5_000 }
+    bl.supervise(mut mailer, .Transient, policy) { mut m => send_next(mut m) }?
+}
+// docs: end
+
+// docs: health
+test "a deploy drains the server before stopping it" {
+    let health = bl.Health.new()
+    assert health.begin()
+    health.drain()
+    assert health.readyz().status == 503
+    assert health.healthz().status == 200
+    health.end()
+    assert health.is_drained()
+    health.stop()
+}
+// docs: end
+
+// docs: memfs
+test "assets come from an in-memory disk" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("public")?
+        std.sys.write_text("public/app.css", "body {}")?
+        let resp = bl.recover(try assets(bl.Req.get("/app.css")))
+        assert resp.status == 200
+        assert resp.body == "body {}"
+    }
+}
+// docs: end
+
+// docs: virtual-time
+test "the mailer survives two failures" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let mailer = Mailer {}
+        assert run_mailer(mut mailer)? == .Finished(3)
+    }
+}
+// docs: end
+
+test "spans land in the log" {
+    provide { std.sys.MemFs, bl.Log.File } {
+        let _ = load_dashboard(bl.Req { trace_id: "4f2a", span_id: "1", ..bl.Req.get("/") })
+        assert std.sys.Fs.read_text("bloodline.log")? == "span trace=4f2a id=1.1 parent=1 name=load tasks\nspan trace=4f2a id=1.2 parent=1 name=load user\n"
+    }
+}

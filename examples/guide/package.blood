@@ -1,0 +1,11 @@
+/// Every code sample in the documentation. `docs/build.py` copies the marked regions into the
+/// pages, so a sample that stops compiling or passing fails the test run.
+Package {
+    name: "guide"
+    version: "0.2.0"
+    entry: "hello.main"
+    deps: [
+        Dep { name: "bloodline", source: .Path { path: "../../core" } }
+        Dep { name: "bloodline_server", source: .Path { path: "../../server" }, caps: [.Clock, .Fs, .Net, .Scheduler, .Random, .Process] }
+    ]
+}

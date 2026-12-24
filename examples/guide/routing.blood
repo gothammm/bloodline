@@ -1,0 +1,48 @@
+namespace guide.routing
+
+// docs: router
+@derive(Copy, Eq)
+priv enum Route {
+    ListTasks
+    LatestTask
+    ShowTask
+    CreateTask
+}
+
+priv fn router() -> bl.Router<Route> {
+    bl.Router.new<Route>()
+        .get("/tasks", .ListTasks)
+        .get("/tasks/latest", .LatestTask)
+        .get("/tasks/{id}", .ShowTask)
+        .post("/tasks", .CreateTask)
+}
+// docs: end
+
+// docs: resolve
+priv fn handle(req: bl.Req) -> bl.Resp fails { bl.Fail } {
+    let (route, req) = router().resolve(req)?
+    match route {
+        .ListTasks => bl.Resp.text(200, "all tasks")
+        .LatestTask => bl.Resp.text(200, "the latest task")
+        .ShowTask => show_task(req)?
+        .CreateTask => bl.Resp.text(201, "created")
+    }
+}
+
+priv fn show_task(req: bl.Req) -> bl.Resp fails { bl.Fail } {
+    let id = req.param_u64("id")?
+    bl.Resp.text(200, "task ${id}")
+}
+// docs: end
+
+test "the routing samples behave as documented" {
+    assert bl.recover(try handle(bl.Req.get("/tasks/latest"))).body == "the latest task"
+    assert bl.recover(try handle(bl.Req.get("/tasks/7"))).body == "task 7"
+    assert bl.recover(try handle(bl.Req.get("/tasks"))).body == "all tasks"
+    assert bl.recover(try handle(bl.Req.post("/tasks", ""))).status == 201
+    assert bl.recover(try handle(bl.Req.get("/tasks/x"))).status == 422
+    assert bl.recover(try handle(bl.Req.get("/tasks/7/"))).status == 404
+    let wrong = bl.recover(try handle(bl.Req.delete("/tasks/7")))
+    assert wrong.status == 405
+    assert (wrong.header("allow") ?? "") == "GET"
+}

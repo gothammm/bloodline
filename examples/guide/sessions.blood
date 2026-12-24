@@ -1,0 +1,49 @@
+namespace guide.sessions
+
+// docs: login
+@derive(std.Json)
+priv struct Login {
+    user: str
+    password: str
+}
+
+@derive(std.Json)
+priv struct LoggedIn {
+    csrf_token: str
+}
+
+priv fn log_in(req: bl.Req) -> bl.Resp needs { bl.Sessions } fails { bl.Fail } {
+    let login = req.json<Login>()?
+    if !password_matches(login) {
+        fail .Unauthorized
+    }
+    let session = bl.Sessions.create(login.user)?
+    bl.Resp.json(200, LoggedIn { csrf_token: bl.csrf_token(session) }).with_session(session)
+}
+
+priv fn log_out(req: bl.Req) -> bl.Resp needs { bl.Sessions } fails { bl.Fail } {
+    bl.require_csrf(req)?
+    bl.Sessions.destroy(bl.require_session(req)?.id)?
+    bl.Resp.empty(204).without_session()
+}
+// docs: end
+
+/// Stands in for a lookup of a salted password hash.
+priv fn password_matches(login: Login) -> bool {
+    login.user == "ada" && login.password == "correct horse"
+}
+
+test "log in, then log out" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, bl.Sessions.File } {
+        let refused = bl.recover(try log_in(bl.Req.post("/login", "{\"user\":\"ada\",\"password\":\"guess\"}")))
+        assert refused.status == 401
+        assert refused.header("set-cookie").is_none()
+        let resp = bl.recover(try log_in(bl.Req.post("/login", "{\"user\":\"ada\",\"password\":\"correct horse\"}")))
+        assert resp.status == 200
+        let cookie = (resp.header("set-cookie") ?? "").split(";").get(0)?
+        let token = resp.body.split("\"").get(3)?
+        let req = bl.Req.post("/logout", "").with_header("cookie", cookie).with_header("x-csrf-token", token)
+        assert bl.sessions(req) { req => bl.recover(try log_out(req)) }.status == 204
+        assert bl.sessions(req) { req => bl.recover(try log_out(req)) }.status == 403
+    }
+}

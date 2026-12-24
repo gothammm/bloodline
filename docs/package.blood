@@ -1,0 +1,10 @@
+/// Serves the built documentation. It is also the smallest real Bloodline app.
+Package {
+    name: "docs"
+    version: "0.2.0"
+    entry: "docs.main"
+    deps: [
+        Dep { name: "bloodline", source: .Path { path: "../core" } }
+        Dep { name: "bloodline_server", source: .Path { path: "../server" }, caps: [.Clock, .Fs, .Net, .Scheduler, .Random, .Process] }
+    ]
+}

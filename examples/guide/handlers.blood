@@ -1,0 +1,88 @@
+namespace guide.handlers
+
+// docs: json
+@derive(std.Json)
+priv struct Signup {
+    email: str
+    age: u64
+}
+
+@derive(std.Json)
+priv struct Account {
+    id: u64
+    email: str
+}
+
+priv fn sign_up(req: bl.Req) -> bl.Resp fails { bl.Fail } {
+    let signup = req.json<Signup>()?
+    if !signup.email.contains("@") {
+        fail bl.invalid("email", "must be an email address")
+    }
+    let account = Account { id: 1, email: signup.email.clone() }
+    bl.Resp.json(201, account).with_header("location", "/accounts/1")
+}
+// docs: end
+
+// docs: many-errors
+priv fn check(signup: Signup) fails { bl.Fail } {
+    let errors: Vec<bl.FieldError> = []
+    if !signup.email.contains("@") {
+        errors.push(bl.FieldError { field: "email", message: "must be an email address" })
+    }
+    if signup.age < 18 {
+        errors.push(bl.FieldError { field: "age", message: "must be 18 or over" })
+    }
+    if !errors.is_empty() {
+        fail .Validation(errors)
+    }
+}
+// docs: end
+
+// docs: own-errors
+priv enum StoreError {
+    Offline
+    Missing
+}
+
+priv fn find_name(id: u64) -> str fails { StoreError } {
+    match id {
+        0 => fail .Offline
+        1 => "Ada"
+        _ => fail .Missing
+    }
+}
+
+priv fn show_name(req: bl.Req) -> bl.Resp fails { bl.Fail } {
+    let id = req.param_u64("id")?
+    let name = find_name(id) catch {
+        StoreError.Offline => fail .ServiceUnavailable
+        StoreError.Missing => fail .NotFound
+    }
+    bl.Resp.text(200, name)
+}
+// docs: end
+
+test "json in, json out" {
+    let made = bl.recover(try sign_up(bl.Req.post("/accounts", "{\"email\":\"ada@example.com\",\"age\":36}")))
+    assert made.status == 201
+    assert made.body == "{\"id\":1,\"email\":\"ada@example.com\"}"
+    let bad = bl.recover(try sign_up(bl.Req.post("/accounts", "{\"email\":\"ada\",\"age\":36}")))
+    assert bad.status == 422
+    assert bad.body == "{\"error\":\"validation\",\"fields\":[{\"field\":\"email\",\"message\":\"must be an email address\"}]}"
+}
+
+test "every field error is reported at once" {
+    let result = try check(Signup { email: "ada", age: 7 })
+    assert result is .Err(bl.Fail.Validation(_))
+    if result is .Err(failure) {
+        assert failure.to_resp().body.contains("must be 18 or over")
+        assert failure.to_resp().body.contains("must be an email address")
+    }
+    assert (try check(Signup { email: "a@b", age: 18 })).is_ok()
+}
+
+test "a store error becomes the status the handler chose" {
+    assert bl.recover(try show_name(bl.Req { params: [("id", "0")], ..bl.Req.get("/") })).status == 503
+    assert bl.recover(try show_name(bl.Req { params: [("id", "1")], ..bl.Req.get("/") })).body == "Ada"
+    assert bl.recover(try show_name(bl.Req { params: [("id", "9")], ..bl.Req.get("/") })).status == 404
+}
