@@ -37,3 +37,45 @@ jobs:
 
       - name: Check
         run: sh scripts/check.sh
+
+      # Bloodwork is pinned to a commit and a checksum, like Blood itself.
+      - name: Measure coverage
+        env:
+          BLOODWORK_COMMIT: 3b5d95cc38ac352f9d4f5e04caa6b27dcfaf8953
+          BLOODWORK_SHA256: 75305add7a7789b3278182b8d8bfe686f7e3841369c92c3a2426c56f23127339
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/bloodwork.py" "https://raw.githubusercontent.com/gothammm/bloodwork/$BLOODWORK_COMMIT/bloodwork.py"
+          echo "$BLOODWORK_SHA256  $RUNNER_TEMP/bloodwork.py" | shasum -a 256 -c -
+          mkdir "$RUNNER_TEMP/badges"
+          python3 "$RUNNER_TEMP/bloodwork.py" core server --exclude core/bench.blood --fail-under 90 --badge "$RUNNER_TEMP/badges/coverage.json"
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: badges
+          path: ${{ runner.temp }}/badges
+
+  # Puts the coverage badge on the `badges` branch, where shields.io reads it. A separate job, so that
+  # nothing else here can write to the repository, and so that the docs never wait for a Mac.
+  badge:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: badges
+          path: badges
+      - name: Publish the badge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd badges
+          git init -q -b badges
+          git add coverage.json
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Update the coverage badge"
+          gh auth setup-git
+          git push -q --force "https://github.com/$GITHUB_REPOSITORY.git" badges

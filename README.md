@@ -2,6 +2,7 @@
 
 [![Checks](https://github.com/gothammm/bloodline/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/gothammm/bloodline/actions/workflows/check.yml)
 [![Tests](https://img.shields.io/endpoint?url=https://gothammm.github.io/bloodline/tests.json)](https://github.com/gothammm/bloodline/actions/workflows/check.yml)
+[![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/gothammm/bloodline/badges/coverage.json)](https://github.com/gothammm/bloodwork)
 [![Docs](https://github.com/gothammm/bloodline/actions/workflows/docs.yml/badge.svg?branch=main)](https://gothammm.github.io/bloodline/)
 [![Blood 0.0.19](https://img.shields.io/badge/Blood-0.0.19-b81937)](https://github.com/anomalyco/blood)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -71,7 +72,13 @@ Install Blood 0.0.19 as described in [Getting started](docs/pages/start.md), inc
 ```sh
 blood pkg fetch        # once, to download the locked packages
 blood test             # run the tests
-sh scripts/check.sh    # run everything CI runs
+sh scripts/check.sh    # run the checks CI runs
+```
+
+CI also measures which lines the tests run, with [Bloodwork](https://github.com/gothammm/bloodwork), and fails below 90%. To see the missed lines, download `bloodwork.py` from there and run:
+
+```sh
+python3 bloodwork.py core server --exclude core/bench.blood
 ```
 
 Build the documentation and serve it at `http://127.0.0.1:8090`. This needs Python 3:
