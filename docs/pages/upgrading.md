@@ -39,7 +39,7 @@ Handlers used to return a `Result`. They now return a `Resp` and can `fail`. Eve
 - `req.param` and `req.query` return an `Option`. They used to return an empty string for a missing value.
 - Path and query parameters are decoded.
 - A cookie with an unknown session id is no longer treated as a login.
-- The session cookie is called `__Host-bl_session` instead of `bl_session`, and session files are named by a hash of the id. Old sessions end, so people have to log in again.
+- The session cookie is called `__Host-bl_session` instead of `bl_session`, and session files are named by a hash of the id. They now end after 14 days. Upgrading logs everyone out.
 - `supervise` takes the job, the restart rule and the policy, and then the function to run.
 - A numeric parameter that is not a number is a 422. It used to be read as `0`.
 - Unsafe file paths are a 404 instead of a 400.

@@ -34,7 +34,7 @@ The HTTP server enforces these itself. Bloodline has no setting for them yet.
 
 A request refused here never reaches your app. It is not in the access log, and its body is not Bloodline's JSON.
 
-A request that is not UTF-8 text is a 400 with the usual JSON body. It does not reach your app or the log either.
+A body that is not UTF-8 text is a 400. Your app does not see it either, but Bloodline answers with the usual JSON body and secure headers, and writes a log line that ends in `trace=untraced`. Bytes in a header that are not UTF-8 are replaced with `U+FFFD`, and the request goes on.
 
 ## Log
 
@@ -46,7 +46,7 @@ The access log, trace spans and the server's `listening on` line all go to `bl.L
 | `bl.Log.File` | the end of `bloodline.log`, in the folder the app runs in |
 | `bl.Log.Off` | nowhere |
 
-One call writes one line. A line break inside the text cannot start a second line, so a request cannot forge a log entry. A log that cannot be written does not fail the request.
+One call writes one line. Line breaks inside the text become spaces, so a request cannot forge a log entry. A log that cannot be written does not fail the request.
 
 ## Trace
 
@@ -93,8 +93,8 @@ Draining tells the load balancer to stop sending traffic while the last requests
 | `RestartPolicy` field | Default | Meaning |
 |---|---|---|
 | `max_restarts` | 5 | failures in a row to tolerate before giving up |
-| `backoff_ms` | 100 | the first wait |
-| `max_backoff_ms` | 30,000 | the longest wait |
+| `backoff_ms` | 100 | the first wait; less than 0 counts as 0 |
+| `max_backoff_ms` | 30,000 | the longest wait; more than a day counts as a day |
 | `max_runs` | 0 | stop after this many runs; 0 means no limit |
 
 It returns when the job is over, with the number of runs:

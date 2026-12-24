@@ -38,7 +38,12 @@ The server drops a header whose value contains a line break, so text from a user
 Write `fail .NotFound` anywhere in a handler. The [`recover`](layers#a-full-stack) layer turns the failure into a response. Every failure has one status and the same shape of body:
 
 ```json
-{"error":"validation","fields":[{"field":"email","message":"must be an email address"}]}
+{
+  "error": "validation",
+  "fields": [
+    { "field": "email", "message": "must be an email address" }
+  ]
+}
 ```
 
 | Failure | Status | `error` |

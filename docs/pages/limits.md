@@ -10,7 +10,7 @@ lead: What Bloodline does not do yet, and how fast the rest is.
 ## Not built yet
 
 - **Binary bodies.** Requests and responses are UTF-8 text. An upload that is not text is a 400.
-- **Session expiry.** A session lasts until something destroys it.
+- **Cleaning up old sessions.** A session [ends after 14 days](sessions#when-a-session-ends), but its file stays on disk unless its cookie is used again.
 - **Concurrent handlers and timeouts.** The server runs one handler at a time, so a slow one holds up every other request.
 - **WebSockets and streaming.** Each response is sent whole.
 - **HTTP/2 and HTTPS.** The server speaks HTTP/1.1. A proxy can add both.

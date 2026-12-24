@@ -16,7 +16,12 @@ blood --version
 
 The last line prints a version that starts with `blood 0.0.19`. Add the `export` line to your shell profile to keep it.
 
-> On macOS 27, Blood 0.0.19 cannot read the newest SDK, and a build stops with `ld: tapi error: malformed file`. List the SDKs you have with `ls /Library/Developer/CommandLineTools/SDKs` and point Blood at one for macOS 26: `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`
+On macOS 27, Blood 0.0.19 cannot read the newest SDK, and a build stops with `ld: tapi error: malformed file`. List the SDKs you have, and point Blood at one for macOS 26:
+
+```sh
+ls /Library/Developer/CommandLineTools/SDKs
+export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
+```
 
 ## Set up the project
 
@@ -52,7 +57,13 @@ Package {
     entry: "hello.main"
     deps: [
         Dep { name: "bloodline" }
-        Dep { name: "bloodline_server", caps: [.Clock, .Fs, .Net, .Scheduler, .Random, .Process] }
+        Dep {
+            name: "bloodline_server"
+            caps: [
+                .Clock, .Fs, .Net
+                .Scheduler, .Random, .Process
+            ]
+        }
     ]
 }
 ```

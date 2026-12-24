@@ -10,6 +10,8 @@ lead: Keep people logged in with a random id in a cookie, and the data in a stor
 
 `password_matches` is yours to write. Add the [`sessions` layer](layers#a-full-stack) around your handlers, and `bl.require_session(req)?` gives any of them the current session. Its `data` is the text you stored.
 
+`log_out` destroys the session in the store, and `without_session` tells the browser to forget the cookie.
+
 ## What the layer checks
 
 The cookie holds only an id: 128 random bits. The `sessions` layer looks it up on every request. An id the store does not know is ignored, so nobody can log in by inventing a cookie.
@@ -38,6 +40,14 @@ await fetch("/tasks", {
 
 `bl.require_csrf(req)?` lets `GET`, `HEAD` and `OPTIONS` through, so routes for those must not change anything. Any other method needs a session and that session's token, or it is a 403.
 
+## When a session ends
+
+With `Sessions.File`, a session lasts 14 days from when it was created or last saved. Using it does not extend it. To keep an active user logged in, call `bl.Sessions.save(session)?`, which starts the 14 days again.
+
+The file of an ended session is deleted when its cookie is next used. Nothing else cleans up, so the file of a user who never returns stays on disk. Delete files in `sessions/` older than 14 days yourself.
+
+The cookie has no end date of its own, so a browser may forget it when it closes.
+
 ## Stores
 
 `Sessions` is a service with four operations:
@@ -49,6 +59,6 @@ await fetch("/tasks", {
 | `save(session)?` | replaces the data of a session |
 | `destroy(id)?` | removes a session; an unknown id is not an error |
 
-`Sessions.File` keeps one file per session in `sessions/`, under the folder the app runs in. A file is named by a hash of the id, so its name does not reveal the id. The data inside is not encrypted. To use a database, write a layer with the same four operations.
+`Sessions.File` keeps one file per session in `sessions/`, under the folder the app runs in. A file is named by a hash of the id, so its name does not reveal the id. The data inside is not encrypted. The layer needs `std.sys.Fs`, `std.sys.Random` and `std.sys.Clock`. All three come with `std.sys.Host`, and [tests](testing) replace them.
 
-> Sessions do not expire on their own yet. Remove old ones from the store yourself.
+To use a database, write a layer with the same four operations. It then decides when a session ends.

@@ -81,7 +81,18 @@ Routes, layers and handlers, from top to bottom:
 
 ## The tests
 
-`TestWorld` lists what replaces the database, the disk, the random numbers and the log. Every test starts with a new one:
+Every test provides `TestWorld`, which replaces the database, the disk, the clock, the random numbers and the log. `sign_in` starts a session and returns its cookie and token. This test checks that both are required:
 
-```blood @examples/tasks/app_tests.blood
+```text examples/tasks/app_tests.blood
+test "changes without a session or token are refused" {
+    provide { TestWorld } {
+        sql.migrate(migrations())?
+        let me = sign_in()?
+        assert bl.Web.respond(bl.Req.post("/tasks", "{\"title\":\"x\"}")).status == 403
+        let no_token = bl.Req.post("/tasks", "{\"title\":\"x\"}").with_header("cookie", me.cookie)
+        assert bl.Web.respond(no_token).status == 403
+    }
+}
 ```
+
+The rest are in `examples/tasks/app_tests.blood`. Run them with `blood test tasks`.

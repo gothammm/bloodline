@@ -19,6 +19,8 @@ Build requests with `Req.get`, `Req.post` and `Req.delete`, or `Req.new("PATCH",
 
 ## Replace the clock
 
+`std.sys.Clock.Test` is a clock that only moves when the test moves it. Tests that use `bl.Sessions.File` need it, because a session file records when it was saved.
+
 Under `std.tasks.Tasks.Deterministic`, sleeps take no real time. A supervisor that would wait between runs finishes at once:
 
 ```blood virtual-time

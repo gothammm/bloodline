@@ -26,7 +26,11 @@ pub layer App: bl.Web needs { bl.Sessions, bl.Log, std.sys.Random } {
 
 // docs: own-layer
 /// Tells caches how long they may keep a successful GET.
-pub fn cache_for(req: bl.Req, seconds: u64, next: bl.Req -> bl.Resp from { next }) -> bl.Resp {
+pub fn cache_for(
+    req: bl.Req,
+    seconds: u64,
+    next: bl.Req -> bl.Resp from { next },
+) -> bl.Resp {
     let resp = next(req)
     if req.method == "GET" && resp.status == 200 {
         return resp.with_default_header("cache-control", "max-age=${seconds}")
