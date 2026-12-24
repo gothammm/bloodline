@@ -26,8 +26,15 @@ priv fn send_next(mut mailer: Mailer) -> Result<(), bl.Fail> {
 }
 
 // docs: supervise
-priv fn run_mailer(mut mailer: Mailer) -> bl.Outcome needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
-    let policy = bl.RestartPolicy { max_restarts: 5, backoff_ms: 100, max_backoff_ms: 5_000 }
+priv fn run_mailer(mut mailer: Mailer) -> bl.Outcome
+    needs { std.tasks.Tasks }
+    fails { std.tasks.Cancelled }
+{
+    let policy = bl.RestartPolicy {
+        max_restarts: 5
+        backoff_ms: 100
+        max_backoff_ms: 5_000
+    }
     bl.supervise(mut mailer, .Transient, policy) { mut m => send_next(mut m) }?
 }
 // docs: end

@@ -27,10 +27,16 @@ priv fn sign_up(req: bl.Req) -> bl.Resp fails { bl.Fail } {
 priv fn check(signup: Signup) fails { bl.Fail } {
     let errors: Vec<bl.FieldError> = []
     if !signup.email.contains("@") {
-        errors.push(bl.FieldError { field: "email", message: "must be an email address" })
+        errors.push(bl.FieldError {
+            field: "email"
+            message: "must be an email address"
+        })
     }
     if signup.age < 18 {
-        errors.push(bl.FieldError { field: "age", message: "must be 18 or over" })
+        errors.push(bl.FieldError {
+            field: "age"
+            message: "must be 18 or over"
+        })
     }
     if !errors.is_empty() {
         fail .Validation(errors)

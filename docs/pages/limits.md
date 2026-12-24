@@ -3,29 +3,34 @@ lead: What Bloodline does not do yet, and how fast the rest is.
 
 ## Not ready for production
 
-- **Blood is pre-alpha.** Its compiler and libraries change without notice. Bloodline is tested on 0.0.19 only.
-- **The cryptography is unaudited.** Session tokens and ETags rely on Blood's own implementations.
+- **Blood is pre-alpha.** Its compiler and libraries change without notice. Bloodline is tested on Blood 0.0.19 only, on macOS with Apple silicon.
+- **The cryptography is unaudited.** CSRF tokens, session file names and ETags use Blood's own implementations.
+- **A trap stops everything.** An array index out of bounds in one handler ends the whole server, for every client. Run it under a service manager that starts it again.
 
 ## Not built yet
 
 - **Binary bodies.** Requests and responses are UTF-8 text. An upload that is not text is a 400.
-- **Session expiry.** A session lasts until something destroys it.
-- **Handler timeouts.** A slow handler holds up the server, which runs one request at a time.
+- **Cleaning up old sessions.** A session [ends after 14 days](sessions#when-a-session-ends), but its file stays on disk unless its cookie is used again.
+- **Concurrent handlers and timeouts.** The server runs one handler at a time, so a slow one holds up every other request.
 - **WebSockets and streaming.** Each response is sent whole.
+- **HTTP/2 and HTTPS.** The server speaks HTTP/1.1. A proxy can add both.
+- **Server settings.** Its [limits](operations#server-limits), such as 1 MiB for a body, are fixed.
+- **Routes that match several segments.** A `{name}` is always one segment.
+- **CORS.** No layer sends the `access-control-*` headers. You can [write one](layers#write-a-layer).
 - **Rate limiting.** `TooManyRequests` exists, but nothing counts requests. Use the proxy.
 
 ## Speed
 
-Measured with `blood bench` in a release build on Apple silicon:
+Measured with `blood bench`, which makes an optimized build, on Apple silicon. Results vary somewhat between runs:
 
 | What | Median |
 |---|---|
-| Match a route with two parameters, out of seven routes | 103 ns |
-| Decide that nothing matches | 58 ns |
-| Secure headers and `recover` around a response | 49 ns |
-| Build a 422 body | 84 ns |
-| Hash a 4 KB file for its ETag | 2.1 µs |
+| Match a route with two parameters, out of seven routes | 130 ns |
+| Decide that nothing matches | 70 ns |
+| Secure headers and `recover` around a response | 50 ns |
+| Build a 422 body | 70 ns |
+| Hash a 4 KB file for its ETag | 2.3 µs |
 
-The tasks app answered about 20,000 requests a second over 32 kept-alive connections, reading from SQLite each time. The client was a Python script on the same machine, so the server may well do better.
+The [tasks app](tasks) answered about 50,000 `GET /tasks` requests a second over 32 kept-alive connections. Each one read a table with a single row from SQLite. The clients were 32 Python processes on the same machine, competing with the server for it.
 
 Run the benchmarks yourself with `blood bench`.

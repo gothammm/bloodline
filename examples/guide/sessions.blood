@@ -18,7 +18,8 @@ priv fn log_in(req: bl.Req) -> bl.Resp needs { bl.Sessions } fails { bl.Fail } {
         fail .Unauthorized
     }
     let session = bl.Sessions.create(login.user)?
-    bl.Resp.json(200, LoggedIn { csrf_token: bl.csrf_token(session) }).with_session(session)
+    let body = LoggedIn { csrf_token: bl.csrf_token(session) }
+    bl.Resp.json(200, body).with_session(session)
 }
 
 priv fn log_out(req: bl.Req) -> bl.Resp needs { bl.Sessions } fails { bl.Fail } {

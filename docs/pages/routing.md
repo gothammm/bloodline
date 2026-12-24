@@ -22,29 +22,30 @@ For a JSON API, start with [annotations](api). Use this router for pages, files,
 | Rule | Example |
 |---|---|
 | Reading left to right, a literal beats a parameter | `/tasks/latest` before `/tasks/{id}` |
-| The first of two identical shapes wins | |
+| Between two routes of the same shape, the first one added wins | `/tasks/{id}` before `/tasks/{name}` |
 | A parameter never matches an empty segment | `/tasks//replies` is not `/tasks/{id}/replies` |
 | A trailing slash is a different path | `/tasks/` is not `/tasks` |
-| `HEAD` uses the `GET` route if it has none of its own | |
+| A literal also matches its percent-encoded form | `/t%61sks` is `/tasks` |
+| `HEAD` uses the `GET` route if it has none of its own | `HEAD /tasks` runs `GET /tasks` |
 
-Registration order only matters between identical shapes.
+The order you add routes in matters only between routes of the same shape.
 
 ## When nothing matches
 
 `resolve` fails for you, and `recover` turns the failure into a response:
 
 - an unknown path is a **404**
-- a known path with the wrong method is a **405**, with an `Allow` header listing the right ones
+- a known path with the wrong method is a **405**, with an `Allow` header listing the right ones. `HEAD` comes last whenever there is a `GET`: `GET, DELETE, HEAD`
 
 ## Parameters
 
-```text
-/files/{name}    matched against    /files/a%2Fb
-```
+A `{name}` stands for one whole segment of the path. No pattern matches several segments, so serve a folder from the path itself, as in [Static files](files).
 
-Parameters are decoded after the path is split, so `name` is `a/b` here and an escaped slash cannot change which route matches.
+Parameters are decoded after the path is split. With the route `/files/{name}`, the path `/files/a%2Fb` gives `a/b` for `name`. An escaped slash cannot change which route matches.
 
 | Call | Gives |
 |---|---|
 | `req.param("name")` | `Option<str>` |
 | `req.param_u64("id")?` | `u64`, or a 422 that names the parameter |
+
+`param_u64` accepts digits only. `-1`, `+1`, `1.5` and a number too large for a `u64` are all a 422.
