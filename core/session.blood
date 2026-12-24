@@ -73,8 +73,8 @@ pub fn sessions(req: Req, next: Req -> Resp from { next }) -> Resp needs { Sessi
     next(Req { session, ..req.clone() })
 }
 
-/// Sends the session cookie. Scripts cannot read it, and it only travels over HTTPS
-/// (browsers also accept it on localhost).
+/// Sends the session cookie. Scripts cannot read it, and browsers only keep it
+/// over HTTPS. Most make an exception for localhost.
 pub fn Resp.with_session(move resp: Resp, session: Session) -> Resp {
     resp.with_added_header("set-cookie", "${SESSION_COOKIE}=${session.id}; Path=/; HttpOnly; Secure; SameSite=Lax")
 }
