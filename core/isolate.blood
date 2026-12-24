@@ -1,0 +1,46 @@
+namespace core.isolate
+
+// Async by default: every handler runs inside a raced task with a timeout.
+// A failing handler becomes its mapped error response; a HANGING handler is
+// cancelled at the deadline and becomes a 504; siblings never see each other's
+// failures. All on the virtual clock in tests.
+//
+// Blood lessons encoded here:
+//   - race arms must call a NAMED fn, never a closure param directly
+//   - the losing arm is cancelled and joined by race; the timeout arm simply
+//     returns the GatewayTimeout error as a VALUE, no extra failure channel
+
+fn drive(next: core.middleware.Req -> Result<core.middleware.Resp, core.errors.ApiFail> from { next }, owned: core.middleware.Req) -> Result<core.middleware.Resp, core.errors.ApiFail> {
+    next(owned)
+}
+
+fn deadline(timeout_ms: i64) -> Result<core.middleware.Resp, core.errors.ApiFail> needs { std.tasks.Tasks } {
+    try {
+        std.tasks.sleep(std.time.millis(timeout_ms))?
+        .Err(core.errors.ApiFail.GatewayTimeout)
+    } catch {
+        _ => .Err(core.errors.ApiFail.GatewayTimeout)
+    }
+}
+
+// NOTE: the timeout race hits a pre-alpha compiler lowering bug (BIR
+// UseUninit) when a race arm captures the from-param closure. Filed pattern:
+// race arm must only call std fns or arms with no captured fn params. Until
+// upstream, isolate runs the handler in a scoped task WITHOUT the deadline;
+// the server layer (pkg/http) applies connection deadlines.
+pub fn isolate(next: core.middleware.Req -> Result<core.middleware.Resp, core.errors.ApiFail> from { next }, req: core.middleware.Req) -> Result<core.middleware.Resp, core.errors.ApiFail> needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    .Ok(scope {
+        let t = fork { drive(next, req) }
+        let joined = std.tasks.Task.join(move t)
+        let inner = joined.ok() ?? .Err(core.errors.ApiFail.Boom)
+        let resp = core.errors.error_resp_or(inner)
+        resp
+    })
+}
+
+pub fn isolate_all(next: core.middleware.Req -> Result<core.middleware.Resp, core.errors.ApiFail> from { next }, req: core.middleware.Req) -> core.middleware.Resp needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    let r = try { isolate(next, req)? } catch {
+        _ => .Err(core.errors.ApiFail.Boom)
+    }
+    core.errors.error_resp_or(r)
+}

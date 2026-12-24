@@ -1,0 +1,59 @@
+namespace core.errors_test
+
+// Every mapping pinned; recover integration proves the RIGHT status flows
+// through the middleware chain; validation errors carry per-field detail.
+
+fn not_found(req: core.middleware.Req) -> Result<core.middleware.Resp, core.errors.ApiFail> {
+    .Err(core.errors.ApiFail.NotFound)
+}
+
+fn bad_request(req: core.middleware.Req) -> Result<core.middleware.Resp, core.errors.ApiFail> {
+    .Err(core.errors.ApiFail.BadRequest)
+}
+
+fn boom(req: core.middleware.Req) -> Result<core.middleware.Resp, core.errors.ApiFail> {
+    .Err(core.errors.ApiFail.Boom)
+}
+
+test "NotFound maps to 404" {
+    assert core.errors.http_status(core.errors.ApiFail.NotFound) == 404
+    assert core.errors.error_body(core.errors.ApiFail.NotFound) == "{\"error\":\"not_found\",\"fields\":[]}"
+}
+
+test "BadRequest maps to 400" {
+    assert core.errors.http_status(core.errors.ApiFail.BadRequest) == 400
+    assert core.errors.error_body(core.errors.ApiFail.BadRequest) == "{\"error\":\"bad_request\",\"fields\":[]}"
+}
+
+test "Boom maps to 500 internal" {
+    assert core.errors.http_status(core.errors.ApiFail.Boom) == 500
+    assert core.errors.error_body(core.errors.ApiFail.Boom) == "{\"error\":\"internal\",\"fields\":[]}"
+}
+
+test "validation errors map to 422 with per-field detail" {
+    let fields: Vec<core.errors.FieldError> = Vec.new()
+    fields.push(core.errors.FieldError { field: "email", message: "required" })
+    fields.push(core.errors.FieldError { field: "age", message: "must be 18+" })
+    let f = core.errors.ApiFail.Validation(fields)
+    assert core.errors.http_status(f) == 422
+    let body = core.errors.error_body(f)
+    assert body.contains("\"field\":\"email\"")
+    assert body.contains("\"message\":\"required\"")
+    assert body.contains("\"field\":\"age\"")
+}
+
+test "recover surfaces the mapped status, not a blanket 500" {
+    let resp404 = core.middleware.with_recover({ r => not_found(r) }, core.middleware.Req { method: "GET", path: "/tasks/9" })
+    assert resp404.status == 404
+    let resp400 = core.middleware.with_recover({ r => bad_request(r) }, core.middleware.Req { method: "POST", path: "/tasks" })
+    assert resp400.status == 400
+    let resp500 = core.middleware.with_recover({ r => boom(r) }, core.middleware.Req { method: "GET", path: "/x" })
+    assert resp500.status == 500
+    assert resp500.body == "{\"error\":\"internal\",\"fields\":[]}"
+}
+
+test "errors through the full chain keep their status and get request ids" {
+    let resp = core.middleware.with_request_id({ r => .Ok(core.middleware.with_recover({ r2 => not_found(r2) }, r)) }, core.middleware.Req { method: "GET", path: "/tasks/9" }, "req-9")?
+    assert resp.status == 404
+    assert resp.id == "req-9"
+}

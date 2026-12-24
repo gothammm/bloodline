@@ -1,0 +1,6 @@
+.blood/
+.beamline/
+__pycache__/
+.DS_Store
+access.log
+spans.log

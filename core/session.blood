@@ -1,0 +1,74 @@
+namespace core.session
+
+// Sessions: a store service (swap MemFs in tests, kv/redis in production),
+// a cookie helper, and CSRF protection derived from the session id.
+//
+// Semantics (each pinned by a test below):
+//   - put/get roundtrip through the store service
+//   - with_session stamps the session id from the incoming cookie value;
+//     no incoming id means no session (handlers create one explicitly)
+//   - the session cookie is HttpOnly + SameSite=Lax
+//   - CSRF: mutating methods (non-GET) require a token that matches the
+//     session-derived value; GET is exempt; a missing/mismatched token is 403
+
+pub service Sessions {
+    fn put(move id: str, move data: str) fails { std.sys.IoError }
+    fn get(id: str) -> Option<str>
+    fn delete(move id: str) fails { std.sys.IoError }
+}
+
+pub layer SessionFs: Sessions needs { std.sys.Fs } fails { std.sys.IoError } {
+    fn put(move id: str, move data: str) fails { std.sys.IoError } {
+        std.sys.write_text("sessions/${id}", data)?
+    }
+    fn get(id: str) -> Option<str> {
+        let ok = try { std.sys.Fs.exists("sessions/${id}")? } catch { _ => false }
+        if !ok {
+            return .None
+        }
+        let data = try {
+            std.sys.Fs.read_text("sessions/${id}")?
+        } catch {
+            _ => return .None
+        }
+        if data == "" {
+            return .None
+        }
+        .Some(data)
+    }
+    fn delete(move id: str) fails { std.sys.IoError } {
+        // Fs has no delete: overwrite with an empty tombstone; get treats it as gone
+        std.sys.write_text("sessions/${id}", "")?
+    }
+}
+
+// The session cookie: HttpOnly so JS cannot read it, SameSite=Lax for CSRF.
+pub fn set_session_cookie(move resp: core.middleware.Resp, id: str) -> core.middleware.Resp {
+    let headers = resp.headers
+    headers.insert("set-cookie", "bl_session=${id}; HttpOnly; SameSite=Lax")
+    core.middleware.Resp { status: resp.status, body: resp.body, id: resp.id, ctype: resp.ctype, etag: resp.etag, headers: headers }
+}
+
+// Load the session data for a request, stamping the id on the Req.
+pub fn with_session(next: core.middleware.Req -> Result<core.middleware.Resp, core.errors.ApiFail> from { next }, req: core.middleware.Req, move incoming: str) -> Result<core.middleware.Resp, core.errors.ApiFail> needs { Sessions } fails { std.sys.IoError } {
+    let sid = if req.session_id != "" { req.session_id.clone() } else { incoming }
+    let ctx = core.middleware.Req { method: req.method.clone(), path: req.path.clone(), content_len: req.content_len, params: req.params.clone(), query_str: req.query_str.clone(), trace_id: req.trace_id.clone(), span_id: req.span_id.clone(), session_id: sid, csrf_token: req.csrf_token.clone() }
+    next(ctx)
+}
+
+// The CSRF token for a session: derived, deterministic, swappable for
+// random-per-form tokens later.
+pub fn csrf_token_for(session_id: str) -> str {
+    core.static.etag_of(session_id)
+}
+
+// Mutating methods must present a matching token. GET/HEAD/OPTIONS are exempt.
+pub fn require_csrf(next: core.middleware.Req -> Result<core.middleware.Resp, core.errors.ApiFail> from { next }, req: core.middleware.Req) -> Result<core.middleware.Resp, core.errors.ApiFail> {
+    let safe = req.method == "GET" || req.method == "HEAD" || req.method == "OPTIONS"
+    if !safe {
+        if req.session_id == "" || req.csrf_token != csrf_token_for(req.session_id) {
+            return .Err(core.errors.ApiFail.Forbidden)
+        }
+    }
+    next(req)
+}

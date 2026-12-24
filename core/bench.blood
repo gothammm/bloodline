@@ -1,0 +1,85 @@
+namespace core.bench
+
+// Framework hot paths, benchmarked with blood bench (release build).
+// Run: blood bench (or blood bench --samples 5 --save base)
+
+@derive(Eq)
+pub enum BenchApi {
+    Health
+    GetTask
+    Replies
+    UserPosts
+    CreateTask
+    Latest
+    Other
+}
+
+pub fn bench_router_match(mut b: std.perf.Bencher) -> u64 {
+    let r: core.router.Router<core.bench.BenchApi> = core.router.Router.new()
+    let r = core.router.router_add(move r, "GET", "/health", .Health)
+    let r = core.router.router_add(move r, "GET", "/tasks/{id}", .GetTask)
+    let r = core.router.router_add(move r, "GET", "/tasks/{id}/replies/{rid}", .Replies)
+    let r = core.router.router_add(move r, "GET", "/users/{uid}/posts/{pid}", .UserPosts)
+    let r = core.router.router_add(move r, "POST", "/tasks", .CreateTask)
+    let r = core.router.router_add(move r, "GET", "/tasks/latest", .Latest)
+    let r = core.router.router_add(move r, "GET", "/other/{x}", .Other)
+    let acc: u64 = 0
+    while b.step() {
+        let hit = core.router.router_match(r, "GET", "/tasks/42/replies/7")
+        let .Found(m) = hit else { return 0 }
+        acc = acc.wrapping_add(1)
+    }
+    acc.black_box()
+}
+
+pub fn bench_router_miss(mut b: std.perf.Bencher) -> u64 {
+    let r: core.router.Router<core.bench.BenchApi> = core.router.Router.new()
+    let r = core.router.router_add(move r, "GET", "/tasks/{id}", .GetTask)
+    let r = core.router.router_add(move r, "GET", "/tasks/latest", .Latest)
+    let acc: u64 = 0
+    while b.step() {
+        let hit = core.router.router_match(r, "GET", "/no/such/path")
+        let .NotFound = hit else { return 0 }
+        acc = acc.wrapping_add(1)
+    }
+    acc.black_box()
+}
+
+pub fn bench_middleware_chain(mut b: std.perf.Bencher) -> u64 {
+    // logging needs Fs: bench the pure part of the chain (limit+id+recover)
+    let acc: u64 = 0
+    while b.step() {
+        let resp = core.middleware.with_recover({ r =>
+            core.middleware.with_body_limit({ r2 =>
+                core.middleware.with_request_id({ r3 =>
+                    .Ok(core.middleware.Resp { status: 200, body: "ok ${r3.path}" })
+                }, r2, "req-1")
+            }, r, 64)
+        }, core.middleware.Req { method: "GET", path: "/tasks/1", content_len: 8 })
+        acc = acc.wrapping_add(resp.status)
+    }
+    acc.black_box()
+}
+
+pub fn bench_error_body(mut b: std.perf.Bencher) -> u64 {
+    let fields: Vec<core.errors.FieldError> = Vec.new()
+    fields.push(core.errors.FieldError { field: "email", message: "required" })
+    fields.push(core.errors.FieldError { field: "age", message: "must be 18+" })
+    let f = core.errors.ApiFail.Validation(fields)
+    let acc: u64 = 0
+    while b.step() {
+        let body = core.errors.error_body(f)
+        acc = acc.wrapping_add(body.len())
+    }
+    acc.black_box()
+}
+
+pub fn bench_static_etag(mut b: std.perf.Bencher) -> u64 {
+    // BLAKE3 over a 4 KB body, the per-request cost of a cache revalidation
+    let body: str = "x".repeat(4096)
+    let acc: u64 = 0
+    while b.step() {
+        acc = acc.wrapping_add(core.static.etag_len(body))
+    }
+    acc.black_box()
+}

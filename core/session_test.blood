@@ -1,0 +1,69 @@
+namespace core.session_test
+
+// Session + CSRF semantics on MemFs.
+
+test "session store roundtrip through the service" {
+    provide { std.sys.MemFs, core.session.SessionFs } {
+        std.sys.Fs.make_dir_all("sessions")?
+        core.session.Sessions.put("sess-1", "user=gautham")?
+        let v = core.session.Sessions.get("sess-1")
+        let .Some(data) = v else { assert false }
+        assert data == "user=gautham"
+        core.session.Sessions.delete("sess-1")?
+        let gone = core.session.Sessions.get("sess-1")
+        let .None = gone else { assert false }
+    }
+}
+
+test "with_session stamps the incoming id on the Req" {
+    provide { std.sys.MemFs, core.session.SessionFs } {
+    let seen: str = ""
+    let resp = try { core.errors.error_resp_or(core.session.with_session({ r =>
+        .Ok(core.middleware.Resp { status: 200, body: "sid=${r.session_id}" })
+    }, core.middleware.Req { method: "GET", path: "/me" }, "sess-7")) ? } catch {
+        _ => core.middleware.Resp { status: 0, body: "unreachable" }
+    }
+    assert resp.body == "sid=sess-7"
+    }
+}
+
+test "with_session: no incoming id means no session" {
+    provide { std.sys.MemFs, core.session.SessionFs } {
+    let resp = try { core.errors.error_resp_or(core.session.with_session({ r =>
+        .Ok(core.middleware.Resp { status: 200, body: "sid=${r.session_id}" })
+    }, core.middleware.Req { method: "GET", path: "/me" }, "")) ? } catch {
+        _ => core.middleware.Resp { status: 0, body: "unreachable" }
+    }
+    assert resp.body == "sid="
+    }
+}
+
+test "session cookie is HttpOnly and SameSite=Lax" {
+    let resp = core.session.set_session_cookie(core.middleware.Resp { status: 200, body: "ok" }, "sess-9")
+    assert resp.headers.get("set-cookie")? == "bl_session=sess-9; HttpOnly; SameSite=Lax"
+}
+
+test "csrf: mutating request without a token is 403" {
+    let resp = core.errors.error_resp_or(core.session.require_csrf({ r => ok(r) }, core.middleware.Req { method: "POST", path: "/tasks", session_id: "sess-9" }))
+    assert resp.status == 403
+}
+
+test "csrf: mutating request with the right token passes" {
+    let tok = core.session.csrf_token_for("sess-9")
+    let resp = core.errors.error_resp_or(core.session.require_csrf({ r => ok(r) }, core.middleware.Req { method: "POST", path: "/tasks", session_id: "sess-9", csrf_token: tok }))
+    assert resp.status == 200
+}
+
+test "csrf: wrong token is 403" {
+    let resp = core.errors.error_resp_or(core.session.require_csrf({ r => ok(r) }, core.middleware.Req { method: "POST", path: "/tasks", session_id: "sess-9", csrf_token: "nope" }))
+    assert resp.status == 403
+}
+
+test "csrf: GET is exempt" {
+    let resp = core.errors.error_resp_or(core.session.require_csrf({ r => ok(r) }, core.middleware.Req { method: "GET", path: "/tasks", session_id: "sess-9" }))
+    assert resp.status == 200
+}
+
+fn ok(req: core.middleware.Req) -> Result<core.middleware.Resp, core.errors.ApiFail> {
+    .Ok(core.middleware.Resp { status: 200, body: "ok" })
+}

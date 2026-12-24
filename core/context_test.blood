@@ -1,0 +1,43 @@
+namespace core.context_test
+
+// Context helpers: params and query on the Req (Hono-style), stamped by dispatch.
+
+fn seeded() -> core.router.Router<core.dispatch_test.Api> {
+    let r: core.router.Router<core.dispatch_test.Api> = core.router.Router.new()
+    let r = core.router.router_add(move r, "GET", "/tasks/{id}", .GetTask)
+    r
+}
+
+// the handler reads params off the Req like c.req.param() in Hono
+fn ctx_handler(req: core.middleware.Req) -> Result<core.middleware.Resp, core.errors.ApiFail> {
+    let id = req.param_u64("id")
+    .Ok(core.middleware.Resp { status: 200, body: "id=${id}" })
+}
+
+test "dispatch stamps params; handlers read them typed" {
+    let r: core.router.Router<core.dispatch_test.Api> = seeded()
+    let hit = core.router.router_match(r, "GET", "/tasks/42")
+    let resp = core.dispatch.dispatch(move hit, core.middleware.Req { method: "GET", path: "/tasks/42" }, { h, r2 => ctx_handler(r2) })
+    assert resp.status == 200
+    assert resp.body == "id=42"
+}
+
+test "query parameters parse from the query string" {
+    let req = core.middleware.Req { method: "GET", path: "/tasks", query_str: "page=2&per_page=20" }
+    assert req.query("page") == "2"
+    assert req.query("per_page") == "20"
+    assert req.query("missing") == ""
+}
+
+test "unmatched params read as empty, typed param of garbage is zero" {
+    let req = core.middleware.Req { method: "GET", path: "/tasks/abc", params: core_dispatch_params() }
+    assert req.param("id") == "abc"
+    assert req.param_u64("id") == 0
+    assert req.param("nope") == ""
+}
+
+fn core_dispatch_params() -> Map<str, str> {
+    let m: Map<str, str> = Map.new()
+    m.insert("id", "abc")
+    m
+}

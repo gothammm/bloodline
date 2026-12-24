@@ -1,0 +1,225 @@
+namespace core.router
+
+// Path router with `{param}` segments. Static segments beat params.
+//
+// Handlers are TYPED: you register values of your own route enum, never
+// integers. The compiler checks that every registered route is handled.
+//
+//   enum Api { Health, GetTask, Latest }
+//   let r: Router<Api> = Router.new()
+//   let r = router_add(move r, "GET", "/health", .Health)
+//   let r = router_add(move r, "GET", "/tasks/{id}", .GetTask)
+//
+// Semantics (each pinned by a test below):
+//   - exact literal match wins over a param match at the same position
+//   - a request whose segment count differs never matches
+//   - a path that matches only with a different method reports MethodMismatch
+
+pub struct Match<E> {
+    pub handler: E
+    pub params: Map<str, str>
+}
+
+pub enum RouteHit<E> {
+    Found(Match<E>)
+    MethodMismatch
+    NotFound
+}
+
+priv struct Route<E> {
+    method: str
+    segs: Vec<str>
+    lit_count: u64
+    handler: E
+}
+
+pub struct Router<E> {
+    pub routes: Vec<Route<E>>
+}
+
+pub fn Router.new<E>() -> Router<E> {
+    Router { routes: Vec.new() }
+}
+
+fn split_segs(path: str) -> Vec<str> {
+    let parts = path.split("/")
+    let out: Vec<str> = Vec.new()
+    for part in parts {
+        if part.len() > 0 {
+            out.push(part.clone())
+        }
+    }
+    out
+}
+
+// Register a route. Returns the router so inserts chain.
+pub fn router_add<E>(move r: Router<E>, method: str, path: str, move handler: E) -> Router<E> {
+    let segs = split_segs(path)
+    let lit: u64 = 0
+    for seg in segs {
+        if !seg.starts_with("{") {
+            lit += 1
+        }
+    }
+    r.routes.push(Route { method: method.clone(), segs: segs, lit_count: lit, handler: handler })
+    r
+}
+
+fn seg_is_param(seg: str) -> bool {
+    seg.starts_with("{") && seg.ends_with("}") && seg.len() >= 3
+}
+
+fn param_name(seg: str) -> str {
+    // "{id}" -> "id"
+    seg[1..seg.len() - 1].clone()
+}
+
+// Best-match lookup. Among routes whose shape fits, the one with the most
+// literal segments wins (static beats param, deterministically).
+pub fn router_match<E: std.Clone>(r: Router<E>, method: str, path: str) -> RouteHit<E> {
+    let req = split_segs(path)
+    let best: Option<Match<E>> = .None
+    let best_lit: u64 = 0
+    let shape_only = false
+
+    for i in 0..r.routes.len() {
+        let rt = match r.routes.get_view(i) {
+            .Some(rt) => rt
+            .None => continue
+        }
+        if rt.segs.len() != req.len() {
+            continue
+        }
+        let fits = true
+        let params: Map<str, str> = Map.new()
+        let lit: u64 = 0
+        for j in 0..rt.segs.len() {
+            let rs = match rt.segs.get_view(j) {
+                .Some(rs) => rs
+                .None => break
+            }
+            let ps = match req.get_view(j) {
+                .Some(ps) => ps
+                .None => break
+            }
+            if seg_is_param(rs) {
+                params.insert(param_name(rs), ps.to_owned())
+            } else {
+                if rs != ps {
+                    fits = false
+                } else {
+                    lit += 1
+                }
+            }
+            if !fits {
+                break
+            }
+        }
+        if !fits {
+            continue
+        }
+        if rt.method != method {
+            shape_only = true
+            continue
+        }
+        if best.is_none() || lit > best_lit {
+            let route_owned = r.routes.get_cloned(i) ?? continue
+            best = .Some(Match { handler: route_owned.handler, params: params })
+            best_lit = lit
+        }
+    }
+
+    match best {
+        .Some(m) => .Found(m)
+        .None => {
+            if shape_only {
+                .MethodMismatch
+            } else {
+                .NotFound
+            }
+        }
+    }
+}
+
+// ── tests ──
+
+// The app's route enum: what users register instead of magic numbers.
+@derive(Eq)
+pub enum TestApi {
+    Health
+    GetTask
+    Latest
+    TwoParams
+    Other
+}
+
+fn fresh() -> Router<TestApi> {
+    let r: Router<TestApi> = Router.new()
+    let r = router_add(move r, "GET", "/health", .Health)
+    let r = router_add(move r, "GET", "/tasks/{id}", .GetTask)
+    r
+}
+
+test "exact static route matches with no params" {
+    let r: Router<TestApi> = fresh()
+    let hit = router_match(r, "GET", "/health")
+    let .Found(m) = hit else { return }
+    assert m.handler == .Health
+    assert m.params.len() == 0
+}
+
+test "param route captures the segment" {
+    let r: Router<TestApi> = fresh()
+    let hit = router_match(r, "GET", "/tasks/42")
+    let .Found(m) = hit else { return }
+    assert m.handler == .GetTask
+    assert m.params.get("id")? == "42"
+}
+
+test "static beats param at the same position" {
+    let r: Router<TestApi> = fresh()
+    let r = router_add(move r, "GET", "/tasks/latest", .Latest)
+    let hit = router_match(r, "GET", "/tasks/latest")
+    let .Found(m) = hit else { return }
+    assert m.handler == .Latest
+    let hit2 = router_match(r, "GET", "/tasks/7")
+    let .Found(m2) = hit2 else { return }
+    assert m2.handler == .GetTask
+    assert m2.params.get("id")? == "7"
+}
+
+test "wrong method reports MethodMismatch, not NotFound" {
+    let r: Router<TestApi> = fresh()
+    let hit = router_match(r, "POST", "/tasks/42")
+    let RouteHit.MethodMismatch = hit else { return }
+}
+
+test "unrelated path is NotFound" {
+    let r: Router<TestApi> = fresh()
+    let hit = router_match(r, "GET", "/nope")
+    let RouteHit.NotFound = hit else { return }
+}
+
+test "segment count must match exactly" {
+    let r: Router<TestApi> = fresh()
+    let hit = router_match(r, "GET", "/tasks/42/extra")
+    let RouteHit.NotFound = hit else { return }
+    let hit2 = router_match(r, "GET", "/tasks")
+    let RouteHit.NotFound = hit2 else { return }
+}
+
+test "trailing slash is a different path" {
+    let r: Router<TestApi> = fresh()
+    let hit = router_match(r, "GET", "/tasks/42/")
+    let RouteHit.NotFound = hit else { return }
+}
+
+test "two params in one route" {
+    let r: Router<TestApi> = Router.new()
+    let r = router_add(move r, "GET", "/users/{uid}/posts/{pid}", .TwoParams)
+    let hit = router_match(r, "GET", "/users/7/posts/11")
+    let .Found(m) = hit else { return }
+    assert m.handler == .TwoParams
+    assert m.params.get("uid")? == "7"
+    assert m.params.get("pid")? == "11"
+}

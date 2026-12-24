@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Static files · Bloodline</title>
+<link rel="stylesheet" href="/assets/style.css" />
+</head>
+<body>
+<div class="shell">
+<input type="checkbox" id="navtoggle" class="navtoggle" />
+<label for="navtoggle" class="navlabel">☰ Pages</label>
+<nav class="side">
+  <a class="brand" href="/">Bloodline</a>
+  <a class="item" href="/">Overview</a>
+<div class="sep">Getting started</div>
+<a class="item" href="/docs/index.html">Installing</a>
+<div class="sep">Components</div>
+<a class="item" href="/docs/router.html">Router</a>
+<a class="item" href="/docs/middleware.html">Middleware</a>
+<a class="item" href="/docs/context.html">Request context</a>
+<a class="item" href="/docs/tracing.html">Tracing</a>
+<a class="item" href="/docs/sessions.html">Sessions</a>
+<a class="item" href="/docs/errors.html">Errors</a>
+<a class="item active" href="/docs/static-files.html">Static files</a>
+<a class="item" href="/docs/lifecycle.html">Lifecycle</a>
+<a class="item" href="/docs/supervisor.html">Supervisor</a>
+<a class="item" href="/docs/isolate.html">Async isolation</a>
+<a class="item" href="/docs/testing.html">Testing</a>
+<a class="item" href="/docs/benchmarks.html">Benchmarks</a>
+<a class="item" href="/docs/cookbook.html">Cookbook</a>
+<a class="item" href="/docs/examples-todo.html">Example: todo app</a>
+<a class="item" href="/docs/examples-realtime.html">Example: realtime chat</a>
+<a class="item" href="/docs/examples-protected.html">Example: protected API</a>
+<a class="item" href="/docs/faq.html">FAQ</a>
+</nav>
+<main>
+  <h1>Static files</h1>
+  <p class="lead">Content types, BLAKE3 etags, 304 revalidation, range requests, traversal guard. Tested on an in-memory filesystem.</p>
+  
+<h2>Example</h2>
+<pre><code><span class="k">let</span> resp = serve(<span class="s">"assets"</span>, <span class="s">"index.html"</span>, .None)?
+<span class="c">// 200, body from disk, content-type text/html, etag from BLAKE3</span>
+
+<span class="c">// conditional request</span>
+<span class="k">let</span> again = serve(<span class="s">"assets"</span>, <span class="s">"index.html"</span>, .Some(resp.etag))?
+<span class="c">// 304, empty body, when the etag matches</span>
+
+<span class="c">// range requests</span>
+<span class="k">let</span> part = serve_range(<span class="s">"assets"</span>, <span class="s">"data.bin"</span>, <span class="s">"bytes=0-3"</span>)?
+<span class="c">// 206 with the slice</span></code></pre>
+<h2>Guards</h2>
+<ul class="rules">
+<li>any path containing <code>..</code> is rejected: 400, no traversal</li>
+<li>missing file maps to NotFound (404)</li>
+<li>malformed or out-of-bounds ranges: 400</li>
+<li>binary content is rejected with 400 in v1 (text assets only)</li>
+</ul>
+<h2>Content types</h2>
+<p>html, css, js, json, svg, txt have explicit types; everything else is application/octet-stream.</p>
+<h2>API</h2>
+<table class="api"><tr><th>Function</th><th>Returns</th><th>What it does</th></tr><tr><td>serve(root, path, if_none_match)</td><td>Result&lt;Resp, ApiFail&gt;</td><td>full file; 304 when the etag matches</td></tr><tr><td>serve_range(root, path, range)</td><td>Result&lt;Resp, ApiFail&gt;</td><td>206 slice for bytes=a-b and bytes=a-</td></tr><tr><td>ctype_of(path)</td><td>str</td><td>the content-type lookup, exported for tests</td></tr></table>
+<div class="note">serve and serve_range need Fs, so tests run under provide { std.sys.MemFs }: no disk, no sockets.</div>
+
+  <footer class="doc">Bloodline 0.1.0 · built for Blood 0.0.19 · pre-alpha: APIs change before 1.0 · MIT</footer>
+</main>
+</div>
+</body>
+</html>

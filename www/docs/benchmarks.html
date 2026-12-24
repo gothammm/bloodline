@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Benchmarks · Bloodline</title>
+<link rel="stylesheet" href="/assets/style.css" />
+</head>
+<body>
+<div class="shell">
+<input type="checkbox" id="navtoggle" class="navtoggle" />
+<label for="navtoggle" class="navlabel">☰ Pages</label>
+<nav class="side">
+  <a class="brand" href="/">Bloodline</a>
+  <a class="item" href="/">Overview</a>
+<div class="sep">Getting started</div>
+<a class="item" href="/docs/index.html">Installing</a>
+<div class="sep">Components</div>
+<a class="item" href="/docs/router.html">Router</a>
+<a class="item" href="/docs/middleware.html">Middleware</a>
+<a class="item" href="/docs/context.html">Request context</a>
+<a class="item" href="/docs/tracing.html">Tracing</a>
+<a class="item" href="/docs/sessions.html">Sessions</a>
+<a class="item" href="/docs/errors.html">Errors</a>
+<a class="item" href="/docs/static-files.html">Static files</a>
+<a class="item" href="/docs/lifecycle.html">Lifecycle</a>
+<a class="item" href="/docs/supervisor.html">Supervisor</a>
+<a class="item" href="/docs/isolate.html">Async isolation</a>
+<a class="item" href="/docs/testing.html">Testing</a>
+<a class="item active" href="/docs/benchmarks.html">Benchmarks</a>
+<a class="item" href="/docs/cookbook.html">Cookbook</a>
+<a class="item" href="/docs/examples-todo.html">Example: todo app</a>
+<a class="item" href="/docs/examples-realtime.html">Example: realtime chat</a>
+<a class="item" href="/docs/examples-protected.html">Example: protected API</a>
+<a class="item" href="/docs/faq.html">FAQ</a>
+</nav>
+<main>
+  <h1>Benchmarks</h1>
+  <p class="lead">Hot-path medians from blood bench, release build (-O3), Apple Silicon (M-series).</p>
+  
+<h2>Numbers</h2>
+<table class="api">
+<tr><th>Benchmark</th><th>Median</th><th>p95</th></tr>
+<tr><td>middleware chain (recover + limit + request id)</td><td>12.6 ns</td><td>12.8 ns</td></tr>
+<tr><td>router match (7 routes, 2 params)</td><td>150 ns</td><td>152 ns</td></tr>
+<tr><td>router miss (no match, full scan)</td><td>40 ns</td><td>40 ns</td></tr>
+<tr><td>error body JSON (2 field errors)</td><td>86 ns</td><td>121 ns</td></tr>
+<tr><td>static etag (BLAKE3 over 4 KB)</td><td>2.4 us</td><td>2.7 us</td></tr>
+</table>
+<p>Read it as: the framework adds tens of nanoseconds per request; the per-request cost lives in your handlers and the upstream HTTP server, not in Bloodline.</p>
+<h2>Run them</h2>
+<pre><code>blood bench                 <span class="c"># all public bench_* fns, -O3</span>
+blood bench --samples <span class="n">5</span> --save base
+blood bench --compare base  <span class="c"># after a change, see the delta</span></code></pre>
+<h2>Write one</h2>
+<pre><code><span class="k">pub fn</span> bench_router_match(<span class="k">mut</span> b: std.perf.Bencher) -&gt; u64 {
+    <span class="k">let</span> r: Router = build_router()
+    <span class="k">let</span> acc: u64 = <span class="n">0</span>
+    <span class="k">while</span> b.step() {
+        <span class="k">let</span> hit = router_match(r, <span class="s">"GET"</span>, <span class="s">"/tasks/42/replies/7"</span>)
+        acc = acc.wrapping_add(handler_of(hit))
+    }
+    acc.black_box()
+}</code></pre>
+
+  <footer class="doc">Bloodline 0.1.0 · built for Blood 0.0.19 · pre-alpha: APIs change before 1.0 · MIT</footer>
+</main>
+</div>
+</body>
+</html>

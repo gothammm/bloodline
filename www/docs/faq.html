@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FAQ · Bloodline</title>
+<link rel="stylesheet" href="/assets/style.css" />
+</head>
+<body>
+<div class="shell">
+<input type="checkbox" id="navtoggle" class="navtoggle" />
+<label for="navtoggle" class="navlabel">☰ Pages</label>
+<nav class="side">
+  <a class="brand" href="/">Bloodline</a>
+  <a class="item" href="/">Overview</a>
+<div class="sep">Getting started</div>
+<a class="item" href="/docs/index.html">Installing</a>
+<div class="sep">Components</div>
+<a class="item" href="/docs/router.html">Router</a>
+<a class="item" href="/docs/middleware.html">Middleware</a>
+<a class="item" href="/docs/context.html">Request context</a>
+<a class="item" href="/docs/tracing.html">Tracing</a>
+<a class="item" href="/docs/sessions.html">Sessions</a>
+<a class="item" href="/docs/errors.html">Errors</a>
+<a class="item" href="/docs/static-files.html">Static files</a>
+<a class="item" href="/docs/lifecycle.html">Lifecycle</a>
+<a class="item" href="/docs/supervisor.html">Supervisor</a>
+<a class="item" href="/docs/isolate.html">Async isolation</a>
+<a class="item" href="/docs/testing.html">Testing</a>
+<a class="item" href="/docs/benchmarks.html">Benchmarks</a>
+<a class="item" href="/docs/cookbook.html">Cookbook</a>
+<a class="item" href="/docs/examples-todo.html">Example: todo app</a>
+<a class="item" href="/docs/examples-realtime.html">Example: realtime chat</a>
+<a class="item" href="/docs/examples-protected.html">Example: protected API</a>
+<a class="item active" href="/docs/faq.html">FAQ</a>
+</nav>
+<main>
+  <h1>FAQ</h1>
+  <p class="lead">The questions a reviewer asks, answered plainly.</p>
+  
+<h2>Why do handlers return Result instead of raising?</h2>
+<p>Blood closures are second-class: they cannot be stored, and closure types cannot forward <code>fails</code>. Middleware is composed statically, so the handler contract is a VALUE: <code>Result&lt;Resp, E&gt;</code>. recover is the layer that turns failures into mapped responses. The upside: every layer's error path is explicit and the compiler checks it.</p>
+<h2>Why is middleware not a Vec of closures like Express?</h2>
+<p>Same constraint, different payoff: the chain is static (<code>logging(recover(limit(handler)))</code>), so it costs nanoseconds, allocates nothing per request, and the compiler proves which services each layer touches. Ordering is visible in one place.</p>
+<h2>Where do the patterns come from?</h2>
+<ul class="rules">
+<li>Chained builder returning the router by value: Axum</li>
+<li>Context helpers on the request (req.param, req.query): Hono's c.req</li>
+<li>Typed handler contracts, automatic 405/404: Axum, but with enums you define</li>
+<li>Supervisors and restart policies: Erlang/OTP</li>
+<li>Structured concurrency with cancellation: Trio, applied by Blood's scope/fork</li>
+</ul>
+<h2>Is it production-ready?</h2>
+<p>No, and the page says so. Blood itself is pre-alpha with no back-compat before 1.0. Bloodline pins the compiler per release, upgrades are scheduled tasks, TLS is terminated in Caddy (Blood's crypto and TLS are unaudited upstream), and the OS service manager covers process crashes. Treat it as the framework you grow into, not the one you bet the company on today.</p>
+<h2>What runs where?</h2>
+<p>Native (LLVM) for servers and CLIs; the same code compiles to WASM 25 to 27 percent smaller than the equivalent Rust module. The test suite never opens sockets: MemFs replaces the disk, Tasks.Deterministic replaces the clock, Loopback replaces the network.</p>
+<h2>How does tracing survive async hops?</h2>
+<p>The Req carries the trace. Structured concurrency means the context is passed down, not looked up. Every hop forks a child span (same trace id, fresh span id, parent linked), and spans go through a swappable sink service. See tracing.</p>
+<h2>Why does the test suite never open a socket?</h2>
+<p>Because the effects system makes I/O swappable at compile time. A test that opens sockets is a test that flakes. Bloodline's handlers are pure functions of a Req plus declared services, so every layer is testable with provide alone. The one place sockets appear is the HTTP server boundary itself, which belongs to pkg/http and gets its own integration lane.</p>
+
+  <footer class="doc">Bloodline 0.1.0 · built for Blood 0.0.19 · pre-alpha: APIs change before 1.0 · MIT</footer>
+</main>
+</div>
+</body>
+</html>

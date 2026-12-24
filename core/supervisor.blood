@@ -1,0 +1,91 @@
+namespace core.supervisor
+
+// OTP-style supervision over Blood's scoped tasks. A child is a call that
+// returns Result; the supervisor re-invokes it with exponential backoff on a
+// VIRTUAL clock (tests provide Tasks.Deterministic, so no real waiting).
+//
+// Restart semantics (each pinned by a test below):
+//   Permanent  — always restarted: on failure with backoff, on clean exit too
+//   Transient  — restarted only after a failure; a clean exit ends supervision
+//   Temporary  — never restarted; first exit (clean or not) ends supervision
+//
+//   failures are consecutive; a clean exit resets the backoff counter
+//   more than policy.max_restarts consecutive failures -> GaveUp
+//   policy.max_attempts bounds total runs in tests (a permanent child that
+//   keeps exiting cleanly would otherwise loop forever)
+
+@derive(Eq) pub enum Restart {
+    Permanent
+    Transient
+    Temporary
+}
+
+pub struct Policy {
+    pub max_restarts: u64
+    pub max_attempts: u64
+    pub backoff_ms: i64
+}
+
+pub enum Outcome {
+    Stable(u64)
+    GaveUp(u64)
+}
+
+pub fn supervise<Ctx>(mut ctx: Ctx, run: (mut Ctx) -> Result<(), core.errors.ApiFail> from { run }, restart: Restart, policy: Policy) -> Outcome needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    let attempts: u64 = 0
+    let fails: u64 = 0
+    let delays: Vec<u64> = Vec.new()
+    loop {
+        if attempts >= policy.max_attempts {
+            return .Stable(attempts)
+        }
+        attempts += 1
+        match run(mut ctx) {
+            .Ok(()) => {
+                match restart {
+                    .Permanent => {
+                        if attempts >= policy.max_attempts {
+                            return .Stable(attempts)
+                        }
+                        std.tasks.sleep(std.time.millis(policy.backoff_ms))?
+                        delays.push(policy.backoff_ms.to_u64())
+                    }
+                    .Transient => {
+                        return .Stable(attempts)
+                    }
+                    .Temporary => {
+                        return .Stable(attempts)
+                    }
+                }
+            }
+            .Err(_) => {
+                if restart == .Temporary {
+                    return .Stable(attempts)
+                }
+                fails += 1
+                if fails > policy.max_restarts {
+                    return .GaveUp(attempts)
+                }
+                let delay = policy.backoff_ms
+                for _i in 0..(fails - 1) {
+                    delay = delay * 2
+                }
+                std.tasks.sleep(std.time.millis(delay))?
+                delays.push(delay.to_u64())
+            }
+        }
+    }
+}
+
+// The tree: two children supervised independently (one-for-one). Static
+// composition again: each child runs in its own supervisor loop; a failing
+// child never touches the other one's counters.
+pub fn supervise_pair<CtxA, CtxB>(mut a: CtxA, run_a: (mut CtxA) -> Result<(), core.errors.ApiFail> from { run_a }, mut b: CtxB, run_b: (mut CtxB) -> Result<(), core.errors.ApiFail> from { run_b }, policy: Policy) -> (Outcome, Outcome) needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    let oa = try { core.supervisor.supervise(mut a, run_a, .Transient, policy)? } catch {
+        std.tasks.Cancelled { .. } => .Stable(0)
+    }
+    let ob = try { core.supervisor.supervise(mut b, run_b, .Transient, policy)? } catch {
+        std.tasks.Cancelled { .. } => .Stable(0)
+    }
+    (oa, ob)
+}

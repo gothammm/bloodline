@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Testing · Bloodline</title>
+<link rel="stylesheet" href="/assets/style.css" />
+</head>
+<body>
+<div class="shell">
+<input type="checkbox" id="navtoggle" class="navtoggle" />
+<label for="navtoggle" class="navlabel">☰ Pages</label>
+<nav class="side">
+  <a class="brand" href="/">Bloodline</a>
+  <a class="item" href="/">Overview</a>
+<div class="sep">Getting started</div>
+<a class="item" href="/docs/index.html">Installing</a>
+<div class="sep">Components</div>
+<a class="item" href="/docs/router.html">Router</a>
+<a class="item" href="/docs/middleware.html">Middleware</a>
+<a class="item" href="/docs/context.html">Request context</a>
+<a class="item" href="/docs/tracing.html">Tracing</a>
+<a class="item" href="/docs/sessions.html">Sessions</a>
+<a class="item" href="/docs/errors.html">Errors</a>
+<a class="item" href="/docs/static-files.html">Static files</a>
+<a class="item" href="/docs/lifecycle.html">Lifecycle</a>
+<a class="item" href="/docs/supervisor.html">Supervisor</a>
+<a class="item" href="/docs/isolate.html">Async isolation</a>
+<a class="item active" href="/docs/testing.html">Testing</a>
+<a class="item" href="/docs/benchmarks.html">Benchmarks</a>
+<a class="item" href="/docs/cookbook.html">Cookbook</a>
+<a class="item" href="/docs/examples-todo.html">Example: todo app</a>
+<a class="item" href="/docs/examples-realtime.html">Example: realtime chat</a>
+<a class="item" href="/docs/examples-protected.html">Example: protected API</a>
+<a class="item" href="/docs/faq.html">FAQ</a>
+</nav>
+<main>
+  <h1>Testing</h1>
+  <p class="lead">The whole suite runs without sockets, disks, ports, or sleeps. That is the point of the effects system.</p>
+  
+<h2>Swap the world with provide</h2>
+<pre><code><span class="k">test</span> <span class="s">"static serving on an in-memory filesystem"</span> {
+    <span class="k">provide</span> { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all(<span class="s">"assets"</span>)?
+        std.sys.write_text(<span class="s">"assets/index.html"</span>, <span class="s">"&lt;h1&gt;hi&lt;/h1&gt;"</span>)?
+        <span class="k">let</span> resp = serve(<span class="s">"assets"</span>, <span class="s">"index.html"</span>, .None)?
+        <span class="k">assert</span> resp.status == <span class="n">200</span>
+    }
+}</code></pre>
+<h2>Socketless API tests</h2>
+<pre><code><span class="k">provide</span> { TasksLive, Tasks.App, http.Call.Loopback } {
+    <span class="k">let</span> client = Tasks.Client { base: <span class="s">"http://local"</span> }
+    <span class="k">assert</span> client.get(<span class="n">42</span>)?.id == <span class="n">42</span>
+}</code></pre>
+<h2>Property tests with shrinking</h2>
+<pre><code><span class="k">test</span> <span class="s">"precedence holds under random route noise"</span> {
+    verify.property(seed: <span class="n">494</span>, trials: <span class="n">64</span>) { <span class="k">mut</span> t =&gt;
+        <span class="c">// build a router, add random overlapping routes, check invariants</span>
+        handler_of(r, <span class="s">"GET"</span>, <span class="s">"/tasks/latest"</span>) == <span class="n">1</span>
+    }
+}</code></pre>
+<p>Failures shrink automatically and print a replay command.</p>
+<h2>Virtual time</h2>
+<pre><code><span class="k">provide</span> { std.tasks.Tasks.Deterministic } {
+    <span class="c">// supervisor backoff and task timeouts are scheduled, never slept</span>
+}</code></pre>
+<h2>Rules this suite follows</h2>
+<ul class="rules">
+<li>one behavior per test; the test name states the rule</li>
+<li>verify-based property tests must own their seed (no test-header tape)</li>
+<li>tests never open sockets; MemFs replaces the disk; Deterministic replaces the clock</li>
+</ul>
+
+  <footer class="doc">Bloodline 0.1.0 · built for Blood 0.0.19 · pre-alpha: APIs change before 1.0 · MIT</footer>
+</main>
+</div>
+</body>
+</html>

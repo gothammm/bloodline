@@ -1,0 +1,31 @@
+namespace core.dispatch
+
+// The router's error path: a RouteHit becomes either a handler call (via the
+// app's static handler table, keyed by ITS OWN route enum) or a framework
+// error response.
+//
+// Context (Hono-style): on a match, the captured params and the query string
+// are stamped onto the Req, so handlers read them with req.param("id") and
+// req.query("page") instead of parsing strings by hand.
+//
+// Semantics (each pinned by a test below):
+//   Found            -> handler called with params/query stamped onto the Req
+//   MethodMismatch   -> 405, handler never called
+//   NotFound         -> 404, handler never called
+//   handler failures -> the app's own error mapping applies (recover_as)
+
+pub fn dispatch<E>(
+    move hit: core.router.RouteHit<E>,
+    req: core.middleware.Req,
+    handlers: (E, core.middleware.Req) -> Result<core.middleware.Resp, core.errors.ApiFail> from { handlers },
+) -> core.middleware.Resp {
+    match hit {
+        .Found(m) => {
+            let ctx = core.middleware.Req { method: req.method.clone(), path: req.path.clone(), content_len: req.content_len, params: m.params.clone(), query_str: req.query_str.clone() }
+            let r = handlers(m.handler, ctx)
+            core.errors.error_resp_or(r)
+        }
+        .MethodMismatch => core.errors.error_resp(core.errors.ApiFail.MethodNotAllowed)
+        .NotFound => core.errors.error_resp(core.errors.ApiFail.NotFound)
+    }
+}

@@ -1,0 +1,52 @@
+namespace features.tasks
+
+// Task store: a service so tests swap MemFs; production swaps kv/redis/sql.
+
+pub struct Task {
+    pub id: u64
+    pub title: str
+    pub done: bool
+}
+
+pub service TaskStore {
+    fn put(move id: u64, move title: str, done: bool) fails { std.sys.IoError }
+    fn get(id: u64) -> Option<Task>
+    fn delete(move id: u64) fails { std.sys.IoError }
+    fn count() -> u64
+}
+
+// File-backed store: tasks/<id> holds "title<TAB>done".
+pub layer TaskFile: TaskStore needs { std.sys.Fs } fails { std.sys.IoError } {
+    fn put(move id: u64, move title: str, done: bool) {
+        let flag = if done { "1" } else { "0" }
+        std.sys.write_text("tasks/${id}", "${title}\t${flag}")?
+    }
+    fn get(id: u64) -> Option<Task> {
+        let raw = try { std.sys.Fs.read_text("tasks/${id}")? } catch {
+            _ => return .None
+        }
+        if raw == "" {
+            return .None
+        }
+        let parts = raw.split("\t")
+        let title = parts.get_cloned(0) ?? ""
+        let done = (parts.get_cloned(1) ?? "0") == "1"
+        .Some(Task { id: id, title: title, done: done })
+    }
+    fn delete(move id: u64) {
+        std.sys.write_text("tasks/${id}", "")?
+    }
+    fn count() -> u64 {
+        let listed = std.sys.Fs.list("tasks") ?? Vec.new()
+        let n: u64 = 0
+        for e in listed {
+            let raw = try { std.sys.Fs.read_text("tasks/${e.name}")? } catch {
+                _ => continue
+            }
+            if raw != "" {
+                n += 1
+            }
+        }
+        n
+    }
+}

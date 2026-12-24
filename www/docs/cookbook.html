@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Cookbook · Bloodline</title>
+<link rel="stylesheet" href="/assets/style.css" />
+</head>
+<body>
+<div class="shell">
+<input type="checkbox" id="navtoggle" class="navtoggle" />
+<label for="navtoggle" class="navlabel">☰ Pages</label>
+<nav class="side">
+  <a class="brand" href="/">Bloodline</a>
+  <a class="item" href="/">Overview</a>
+<div class="sep">Getting started</div>
+<a class="item" href="/docs/index.html">Installing</a>
+<div class="sep">Components</div>
+<a class="item" href="/docs/router.html">Router</a>
+<a class="item" href="/docs/middleware.html">Middleware</a>
+<a class="item" href="/docs/context.html">Request context</a>
+<a class="item" href="/docs/tracing.html">Tracing</a>
+<a class="item" href="/docs/sessions.html">Sessions</a>
+<a class="item" href="/docs/errors.html">Errors</a>
+<a class="item" href="/docs/static-files.html">Static files</a>
+<a class="item" href="/docs/lifecycle.html">Lifecycle</a>
+<a class="item" href="/docs/supervisor.html">Supervisor</a>
+<a class="item" href="/docs/isolate.html">Async isolation</a>
+<a class="item" href="/docs/testing.html">Testing</a>
+<a class="item" href="/docs/benchmarks.html">Benchmarks</a>
+<a class="item active" href="/docs/cookbook.html">Cookbook</a>
+<a class="item" href="/docs/examples-todo.html">Example: todo app</a>
+<a class="item" href="/docs/examples-realtime.html">Example: realtime chat</a>
+<a class="item" href="/docs/examples-protected.html">Example: protected API</a>
+<a class="item" href="/docs/faq.html">FAQ</a>
+</nav>
+<main>
+  <h1>Cookbook</h1>
+  <p class="lead">A complete, working slice: feature folder, migrations, annotated service, middleware chain, socketless tests, and deployment.</p>
+  
+<h2>Layout</h2>
+<pre><code>myapp/
+├── workspace.blood
+├── features/
+│   └── tasks/            <span class="c">// one folder per feature</span>
+│       ├── routes.blood  <span class="c">// the route enum + service definition</span>
+│       ├── handlers.blood
+│       └── handlers_test.blood
+├── db/
+│   └── migrations.blood
+└── main.blood</code></pre>
+<h2>Routes (features/tasks/routes.blood)</h2>
+<pre><code><span class="k">@derive</span>(Eq)
+<span class="k">enum</span> TaskRoute { List, GetTask, CreateTask }
+
+<span class="k">@derive</span>(http.Api)
+<span class="k">service</span> TasksApi {
+    <span class="k">@http</span>.get(path: <span class="s">"/tasks/{id}"</span>)
+    <span class="k">fn</span> get(id: i64) -&gt; Task
+
+    <span class="k">@http</span>.post(path: <span class="s">"/tasks"</span>)
+    <span class="k">fn</span> create(<span class="k">move</span> title: str) -&gt; Task
+}</code></pre>
+<h2>Schema (db/migrations.blood)</h2>
+<pre><code><span class="k">fn</span> migrations() -&gt; Vec&lt;(str, str)&gt; {
+    <span class="k">let</span> m: Vec&lt;(str, str)&gt; = Vec.new()
+    m.push((<span class="s">"001_tasks"</span>, <span class="s">"CREATE TABLE tasks(id INTEGER PRIMARY KEY, title TEXT NOT NULL)"</span>))
+    m
+}</code></pre>
+<h2>Handlers (features/tasks/handlers.blood)</h2>
+<pre><code><span class="k">fn</span> get_task(req: Req) -&gt; Result&lt;Resp, ApiFail&gt; needs { sql.Db } fails { sql.Error } {
+    <span class="k">let</span> id = req.param_u64(<span class="s">"id"</span>)          <span class="c">// typed extraction</span>
+    <span class="k">let</span> row = sql.query_opt&lt;TaskRow&gt;(<span class="s">"SELECT id, title FROM tasks WHERE id = ?"</span>, [sql.int(id.to_i64())])?
+    <span class="k">match</span> row {
+        .Some(t) =&gt; .Ok(Resp { status: <span class="n">200</span>, body: json_of(t), ctype: <span class="s">"application/json"</span> })
+        .None =&gt; .Err(ApiFail.NotFound)
+    }
+}</code></pre>
+<h2>The chain + dispatch</h2>
+<pre><code><span class="k">fn</span> app(req: Req) -&gt; Resp needs { std.sys.Fs, sql.Db } fails { std.sys.IoError, sql.Error, ApiFail } {
+    <span class="k">let</span> r: Router&lt;TaskRoute&gt; = Router.new()
+    <span class="k">let</span> r = router_add(<span class="k">move</span> r, <span class="s">"GET"</span>, <span class="s">"/tasks/{id}"</span>, .GetTask)
+
+    with_trace({ r1 =&gt;
+        .Ok(with_secure_headers({ r2 =&gt;
+            .Ok(with_logging({ r3 =&gt;
+                .Ok(with_recover({ r4 =&gt;
+                    .Ok(dispatch(router_match(r, r4.method, r4.path), r4, { h, r5 =&gt; table(h, r5) }))
+                }, r3))
+            }, r2))?
+        }, r1)))
+    }, req)?
+}</code></pre>
+<h2>Socketless test (features/tasks/handlers_test.blood)</h2>
+<pre><code><span class="k">test</span> <span class="s">"missing task is a clean 404"</span> {
+    <span class="k">provide</span> { sql.sqlite.Memory, std.sys.MemFs } {
+        <span class="k">let</span> resp = app(Req { method: <span class="s">"GET"</span>, path: <span class="s">"/tasks/999"</span> })
+        <span class="k">assert</span> resp.status == <span class="n">404</span>
+        <span class="k">assert</span> resp.body == <span class="s">"{\"error\":\"not_found\",\"fields\":[]}"</span>
+    }
+}</code></pre>
+<h2>Serve it</h2>
+<p>The accept loop runs under the supervisor; TLS terminates in Caddy:</p>
+<pre><code><span class="c"># Caddyfile</span>
+tasks.example.com {
+    reverse_proxy 127.0.0.1:8080
+}</code></pre>
+
+  <footer class="doc">Bloodline 0.1.0 · built for Blood 0.0.19 · pre-alpha: APIs change before 1.0 · MIT</footer>
+</main>
+</div>
+</body>
+</html>

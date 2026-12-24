@@ -1,0 +1,124 @@
+namespace core.static
+
+// Static file serving over `std.sys.Fs` (so tests run on std.sys.MemFs —
+// no disk, no sockets). Text assets only in v1 (html/css/js/json/svg/txt).
+//
+// Semantics (each pinned by a test below):
+//   - any path containing ".." is rejected (400) — no traversal
+//   - missing file -> NotFound (404 via core.errors)
+//   - content-type from extension, default application/octet-stream
+//   - etag: BLAKE3 hex of the body (first 16 nibbles)
+//   - If-None-Match equal to the etag -> 304, empty body
+//   - range "bytes=a-b" / "bytes=a-" -> 206 with the slice; malformed -> 400
+
+fn read_text_asset(full: str) -> Result<str, core.errors.ApiFail> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        .Ok(std.sys.Fs.read_text(full)?)
+    } catch {
+        std.Malformed { .. } => .Err(core.errors.ApiFail.BadRequest)
+        _ => ?
+    }
+}
+
+pub fn serve(root: str, path: str, if_none_match: Option<str>) -> Result<core.middleware.Resp, core.errors.ApiFail> needs { std.sys.Fs } fails { std.sys.IoError, core.errors.ApiFail } {
+    if path.contains("..") {
+        return .Err(core.errors.ApiFail.BadRequest)
+    }
+    let full = std.path.join(root, path)
+    let ok = try { std.sys.Fs.exists(full)? } catch { _ => false }
+    if !ok {
+        return .Err(core.errors.ApiFail.NotFound)
+    }
+    let body = match read_text_asset(full)? {
+        .Ok(b) => b
+        .Err(f) => return .Err(f)
+    }
+    let tag = etag_of(body)
+    let .Some(want) = if_none_match else {
+        return .Ok(core.middleware.Resp { status: 200, body: body, ctype: ctype_of(path), etag: tag })
+    }
+    if want == tag {
+        return .Ok(core.middleware.Resp { status: 304, body: "", ctype: ctype_of(path), etag: tag })
+    }
+    .Ok(core.middleware.Resp { status: 200, body: body, ctype: ctype_of(path), etag: tag })
+}
+
+pub fn serve_range(root: str, path: str, range: str) -> Result<core.middleware.Resp, core.errors.ApiFail> needs { std.sys.Fs } fails { std.sys.IoError, core.errors.ApiFail } {
+    if !range.starts_with("bytes=") {
+        return .Err(core.errors.ApiFail.BadRequest)
+    }
+    let spec = range.split("=").get_cloned(1) ?? ""
+    let parts = spec.split("-")
+    let start = std.num.parse_u64(parts.get_cloned(0) ?? "") ?? 0
+    let full = std.path.join(root, path)
+    let ok = try { std.sys.Fs.exists(full)? } catch { _ => false }
+    if !ok {
+        return .Err(core.errors.ApiFail.NotFound)
+    }
+    let body = match read_text_asset(full)? {
+        .Ok(b) => b
+        .Err(f) => return .Err(f)
+    }
+    let total = body.len()
+    let end = match parts.get_cloned(1) {
+        .Some(e) => std.num.parse_u64(e) ?? (total - 1)
+        .None => total - 1
+    }
+    if start > end || end >= total {
+        return .Err(core.errors.ApiFail.BadRequest)
+    }
+    .Ok(core.middleware.Resp { status: 206, body: body[start..end + 1].clone(), ctype: ctype_of(path), etag: etag_of(body) })
+}
+
+fn etag_of(body: str) -> str {
+    let h = std.hash.Blake3.new()
+    let bytes = std.bytes.of_str(body)
+    std.hash.Blake3.update(mut h, bytes.view_of())
+    let digest = std.hash.Blake3.finish(h)
+    hex16(digest)
+}
+
+fn hex16(digest: [u8]) -> str {
+    let out: str = ""
+    for i in 0..8 {
+        let b: u64 = digest[i].to_u64()
+        out = "${out}${hex_nib(b >> 4)}${hex_nib(b & 15)}"
+    }
+    out
+}
+
+fn hex_nib(n: u64) -> str {
+    match n {
+        0 => "0"
+        1 => "1"
+        2 => "2"
+        3 => "3"
+        4 => "4"
+        5 => "5"
+        6 => "6"
+        7 => "7"
+        8 => "8"
+        9 => "9"
+        10 => "a"
+        11 => "b"
+        12 => "c"
+        13 => "d"
+        14 => "e"
+        _ => "f"
+    }
+}
+
+// exposed for the benchmark suite; same computation as etag_of
+pub fn etag_len(body: str) -> u64 {
+    etag_of(body).len()
+}
+
+pub fn ctype_of(path: str) -> str {
+    if path.ends_with(".html") { "text/html; charset=utf-8" }
+    else if path.ends_with(".css") { "text/css; charset=utf-8" }
+    else if path.ends_with(".js") { "text/javascript; charset=utf-8" }
+    else if path.ends_with(".json") { "application/json" }
+    else if path.ends_with(".svg") { "image/svg+xml" }
+    else if path.ends_with(".txt") { "text/plain; charset=utf-8" }
+    else { "application/octet-stream" }
+}

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Example: realtime chat · Bloodline</title>
+<link rel="stylesheet" href="/assets/style.css" />
+</head>
+<body>
+<div class="shell">
+<input type="checkbox" id="navtoggle" class="navtoggle" />
+<label for="navtoggle" class="navlabel">☰ Pages</label>
+<nav class="side">
+  <a class="brand" href="/">Bloodline</a>
+  <a class="item" href="/">Overview</a>
+<div class="sep">Getting started</div>
+<a class="item" href="/docs/index.html">Installing</a>
+<div class="sep">Components</div>
+<a class="item" href="/docs/router.html">Router</a>
+<a class="item" href="/docs/middleware.html">Middleware</a>
+<a class="item" href="/docs/context.html">Request context</a>
+<a class="item" href="/docs/tracing.html">Tracing</a>
+<a class="item" href="/docs/sessions.html">Sessions</a>
+<a class="item" href="/docs/errors.html">Errors</a>
+<a class="item" href="/docs/static-files.html">Static files</a>
+<a class="item" href="/docs/lifecycle.html">Lifecycle</a>
+<a class="item" href="/docs/supervisor.html">Supervisor</a>
+<a class="item" href="/docs/isolate.html">Async isolation</a>
+<a class="item" href="/docs/testing.html">Testing</a>
+<a class="item" href="/docs/benchmarks.html">Benchmarks</a>
+<a class="item" href="/docs/cookbook.html">Cookbook</a>
+<a class="item" href="/docs/examples-todo.html">Example: todo app</a>
+<a class="item active" href="/docs/examples-realtime.html">Example: realtime chat</a>
+<a class="item" href="/docs/examples-protected.html">Example: protected API</a>
+<a class="item" href="/docs/faq.html">FAQ</a>
+</nav>
+<main>
+  <h1>Example: realtime chat</h1>
+  <p class="lead">Server-pushed events over HTTP streaming, with channels, supervisors, and trace propagation across hops.</p>
+  
+<div class="note">WebSockets are not in Blood's HTTP stack yet. The pattern below uses Server-Sent Events over pkg/http streaming, which works today. When upstream lands WebSockets, the room code below stays; only the transport frame changes.</div>
+<h2>The room: a channel plus a supervisor</h2>
+<pre><code><span class="k">pub struct</span> Message { room: str, who: str, text: str }   <span class="c">// @derive(std.Json)</span>
+
+<span class="c">// one Channel per room; MPMC fan-out to every connected client</span>
+<span class="k">let</span> room: std.sync.Channel&lt;Message&gt; = std.sync.Channel.new(<span class="n">0</span>)
+
+<span class="c">// the room pump runs under the supervisor: if it dies, it restarts</span>
+<span class="k">fn</span> room_pump() -&gt; Result&lt;(), core.errors.ApiFail&gt; needs { std.tasks.Tasks } {
+    <span class="k">loop</span> (served: u64 = <span class="n">0</span>) {
+        <span class="k">let</span> msg = room.recv()?
+        fan_out(msg)
+        <span class="k">continue</span>(served + <span class="n">1</span>)
+    }
+}
+
+<span class="k">let</span> o = supervise((), { _ =&gt; room_pump() }, .Permanent, Policy { max_restarts: <span class="n">5</span>, max_attempts: <span class="n">10</span>, backoff_ms: <span class="n">100</span> })</code></pre>
+<h2>Posting and streaming</h2>
+<pre><code><span class="c">// POST /rooms/{room}/messages --&gt; publish to the channel</span>
+<span class="k">fn</span> post(req: Req) -&gt; Result&lt;Resp, ApiFail&gt; {
+    <span class="k">let</span> msg = Message { room: req.param(<span class="s">"room"</span>), who: req.session_id, text: req.body_text() }
+    room.sink().send(msg)?
+    .Ok(Resp { status: <span class="n">202</span>, body: <span class="s">"accepted"</span> })
+}
+
+<span class="c">// GET /rooms/{room}/events --&gt; SSE stream, one isolated task per client</span>
+<span class="k">fn</span> events(req: Req) -&gt; Result&lt;Resp, ApiFail&gt; needs { std.tasks.Tasks } {
+    isolate({ r =&gt;
+        stream_sse(room.recv)   <span class="c">// writes "data: {...}\n\n" per message, forever</span>
+    }, req)?
+}</code></pre>
+<h2>Trace across the hop</h2>
+<pre><code><span class="c">// every client task inherits the request trace; fan-out logs child spans</span>
+<span class="k">let</span> span = child_trace(Trace { trace_id: req.trace_id, span_id: req.span_id, parent_id: <span class="s">""</span> }, <span class="n">1</span>)
+record_span(span, <span class="s">"fan-out"</span>)?
+<span class="c">// spans.log shows the whole tree: one trace id, one span per connected client</span></code></pre>
+<h2>Test</h2>
+<pre><code><span class="k">test</span> <span class="s">"posted messages reach subscribers"</span> {
+    <span class="k">provide</span> { std.tasks.Tasks.Deterministic } {
+        <span class="k">let</span> t = fork { room.recv()? }
+        room.sink().send(Message { room: <span class="s">"lounge"</span>, who: <span class="s">"ada"</span>, text: <span class="s">"hi"</span> })?
+        <span class="k">let</span> msg = std.tasks.Task.join(<span class="k">move</span> t)?
+        <span class="k">assert</span> msg.text == <span class="s">"hi"</span>
+    }
+}</code></pre>
+
+  <footer class="doc">Bloodline 0.1.0 · built for Blood 0.0.19 · pre-alpha: APIs change before 1.0 · MIT</footer>
+</main>
+</div>
+</body>
+</html>
