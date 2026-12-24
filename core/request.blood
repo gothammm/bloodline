@@ -1,0 +1,132 @@
+/// The request a handler sees.
+///
+/// A `Req` is a plain value. Layers hand the next step a changed copy (`Req { session, ..req }`),
+/// so nothing is looked up from ambient state and any layer can be tested by building a `Req`.
+namespace bl
+
+pub struct Req {
+    pub method: str = "GET"
+    /// The path exactly as sent, before percent-decoding.
+    pub path: str = "/"
+    /// The text after `?`, before decoding. Read it with `req.query(name)`.
+    pub raw_query: str = ""
+    /// Name and value pairs in wire order. Read them with `req.header(name)`.
+    pub headers: Vec<(str, str)> = []
+    pub body: str = ""
+    /// Path parameters, decoded. Filled in by `Router.resolve`.
+    pub params: Vec<(str, str)> = []
+    /// Filled in by the `trace` layer.
+    pub trace_id: str = ""
+    pub span_id: str = ""
+    /// Filled in by the `sessions` layer, and only for a session the store knows.
+    pub session: Option<Session> = .None
+}
+
+/// Builds a request from a method and a target such as `/tasks?page=2`.
+pub fn Req.new(method: str, target: str) -> Req {
+    match (try std.text.split_once(target, "?")) {
+        .Ok(parts) => Req { method: method.clone(), path: parts.before.clone(), raw_query: parts.after.clone() }
+        .Err(_) => Req { method: method.clone(), path: target.clone() }
+    }
+}
+
+pub fn Req.get(target: str) -> Req {
+    Req.new("GET", target)
+}
+
+pub fn Req.post(target: str, move body: str) -> Req {
+    Req { body, ..Req.new("POST", target) }
+}
+
+pub fn Req.delete(target: str) -> Req {
+    Req.new("DELETE", target)
+}
+
+pub fn Req.with_header(move req: Req, name: str, value: str) -> Req {
+    req.headers.push((name.clone(), value.clone()))
+    req
+}
+
+/// The first header with this name, ignoring case.
+pub fn Req.header(req: Req, name: str) -> Option<str> {
+    find_header(req.headers, name)
+}
+
+/// A cookie from the `Cookie` header.
+pub fn Req.cookie(req: Req, name: str) -> Option<str> {
+    let line = req.header("cookie") ?? return .None
+    for pair in line.split(";") {
+        let (key, value) = split_pair(pair.trim())
+        if key == name {
+            return .Some(value)
+        }
+    }
+    .None
+}
+
+/// A path parameter: `/tasks/{id}` matched against `/tasks/42` gives `"42"` for `id`.
+pub fn Req.param(req: Req, name: str) -> Option<str> {
+    for pair in req.params {
+        if pair.0 == name {
+            return .Some(pair.1.clone())
+        }
+    }
+    .None
+}
+
+/// A path parameter as a whole number. Anything else is a 422 that names the parameter.
+pub fn Req.param_u64(req: Req, name: str) -> u64 fails { Fail } {
+    let text = req.param(name) ?? ""
+    std.num.parse_u64(text) ?? fail invalid(name, "must be a whole number")
+}
+
+/// A decoded query parameter: `?title=buy%20milk` gives `"buy milk"`.
+pub fn Req.query(req: Req, name: str) -> Option<str> {
+    for pair in req.raw_query.split("&") {
+        let (key, value) = split_pair(pair)
+        if form_decode(key) == name {
+            return .Some(form_decode(value))
+        }
+    }
+    .None
+}
+
+/// The body decoded into a `@derive(std.Json)` type. A body that does not fit is a 400.
+pub fn Req.json<T: std.Json>(req: Req) -> T fails { Fail } {
+    std.json.decode<T>(req.body) catch {
+        _ => fail .BadRequest
+    }
+}
+
+/// Whether the method only reads: GET, HEAD and OPTIONS.
+pub fn Req.is_safe(req: Req) -> bool {
+    req.method == "GET" || req.method == "HEAD" || req.method == "OPTIONS"
+}
+
+priv fn find_header(headers: Vec<(str, str)>, name: str) -> Option<str> {
+    for pair in headers {
+        if same_name(pair.0, name) {
+            return .Some(pair.1.clone())
+        }
+    }
+    .None
+}
+
+/// Header names compare without case.
+priv fn same_name(a: str, b: str) -> bool {
+    a.len() == b.len() && std.bytes.eq_ignore_ascii_case(a, 0, a.len(), b)
+}
+
+/// Splits `key=value` at the first `=`, so values may contain `=` themselves.
+priv fn split_pair(pair: str) -> (str, str) {
+    match (try std.text.split_once(pair, "=")) {
+        .Ok(parts) => (parts.before.clone(), parts.after.clone())
+        .Err(_) => (pair.clone(), "")
+    }
+}
+
+priv fn form_decode(text: str) -> str {
+    let out: str = ""
+    std.enc.push_percent_decode_form_lossy(mut out, text)
+    out
+}

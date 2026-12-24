@@ -1,0 +1,9 @@
+/// The HTTP boundary: runs any `bl.Web` application on Blood's `http` package.
+Package {
+    name: "bloodline_server"
+    version: "0.2.0"
+    deps: [
+        Dep { name: "bloodline", source: .Path { path: "../core" } }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Scheduler, .Random, .Process] }
+    ]
+}

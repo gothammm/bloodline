@@ -1,0 +1,30 @@
+namespace bl.server
+
+priv layer EchoWeb: bl.Web {
+    fn respond(req: bl.Req) -> bl.Resp {
+        let id = req.header("x-user") ?? "nobody"
+        let q = req.query("q") ?? ""
+        bl.Resp.text(201, "${req.method} ${req.path} q=${q} user=${id} body=${req.body}")
+            .with_header("x-echo", req.query("inject") ?? "clean")
+            .with_added_header("set-cookie", "a=1")
+            .with_added_header("set-cookie", "b=2")
+    }
+}
+
+test "a request reaches the app with its method, path, query, headers and body" {
+    provide { EchoWeb, Adapter } {
+        let res = http.call(http.Method.Post, "/tasks/1?q=a%20b", "X-User: ada\r\n", "hello")
+        assert res.status == 201
+        assert std.text.from_utf8_slice(res.body.as_bytes())? == "POST /tasks/1 q=a b user=ada body=hello"
+        assert res.content_type == "text/plain; charset=utf-8"
+        assert res.headers.contains("set-cookie: a=1")
+        assert res.headers.contains("set-cookie: b=2")
+    }
+}
+
+test "a response header cannot smuggle in another header" {
+    provide { EchoWeb, Adapter } {
+        let res = http.call(http.Method.Get, "/?inject=x%0D%0Aevil:%201")
+        assert !res.headers.contains("\r\nevil:")
+    }
+}

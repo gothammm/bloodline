@@ -1,0 +1,65 @@
+namespace bl
+
+priv fn echo_trace(req: Req) -> Resp {
+    Resp.text(200, req.trace_id.clone()).with_header("etag", "\"abc\"")
+}
+
+test "trace keeps a well-formed incoming id and echoes it" {
+    provide { std.sys.Random.Fixed } {
+        let resp = trace(Req.get("/").with_header("X-Trace-Id", "from-lb_1")) { req => echo_trace(req) }
+        assert resp.body == "from-lb_1"
+        assert (resp.header("x-trace-id") ?? "") == "from-lb_1"
+    }
+}
+
+test "trace replaces a missing or malformed id" {
+    provide { std.sys.Random.Fixed } {
+        for req in [Req.get("/"), Req.get("/").with_header("x-trace-id", "a b\nGET /forged")] {
+            let resp = trace(req) { req => echo_trace(req) }
+            assert resp.body.len() == 32
+            assert is_trace_id(resp.body)
+        }
+    }
+}
+
+test "trace keeps the session and the response headers" {
+    provide { std.sys.Random.Fixed } {
+        let req = Req { session: .Some(Session { id: "s", data: "ada" }), ..Req.get("/") }
+        let resp = trace(req) { req =>
+            Resp.text(200, if req.session is .Some(s) { s.data.clone() } else { "none" }).with_header("etag", "\"abc\"")
+        }
+        assert resp.body == "ada"
+        assert (resp.header("etag") ?? "") == "\"abc\""
+        assert (resp.header("content-type") ?? "") == "text/plain; charset=utf-8"
+    }
+}
+
+test "the access log has one line per request, failures included" {
+    provide { std.sys.MemFs, Log.File } {
+        let _ = access_log(Req { trace_id: "t1", ..Req.get("/health") }) { _ => Resp.empty(200) }
+        let _ = access_log(Req { trace_id: "t2", ..Req.get("/nope") }) { _ => recover(.Err(Fail.NotFound)) }
+        assert std.sys.Fs.read_text("bloodline.log")? == "GET /health -> 200 trace=t1\nGET /nope -> 404 trace=t2\n"
+    }
+}
+
+test "secure headers are added without replacing the handler's own" {
+    let resp = secure_headers(Req.get("/")) { _ =>
+        Resp.empty(200).with_header("content-security-policy", "default-src 'none'")
+    }
+    assert (resp.header("x-content-type-options") ?? "") == "nosniff"
+    assert (resp.header("x-frame-options") ?? "") == "DENY"
+    assert (resp.header("referrer-policy") ?? "") == "no-referrer"
+    assert (resp.header("content-security-policy") ?? "") == "default-src 'none'"
+}
+
+test "with_header replaces and with_added_header repeats" {
+    let resp = Resp.empty(200).with_header("X-A", "1").with_header("x-a", "2")
+    assert resp.headers.len() == 1
+    assert (resp.header("x-a") ?? "") == "2"
+    assert resp.with_added_header("x-a", "3").headers.len() == 2
+}
+
+test "limit_body accepts the limit and refuses one byte more" {
+    assert (try limit_body(Req.post("/", "1234"), 4)).is_ok()
+    assert (try limit_body(Req.post("/", "12345"), 4)) is .Err(Fail.PayloadTooLarge)
+}

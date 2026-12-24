@@ -1,0 +1,88 @@
+/// Serves a `bl.Web` application over HTTP/1.1.
+///
+///   provide { MyApp, std.sys.Net.Live, ... } {
+///       bl.server.serve(8080)?
+///   }
+///
+/// Terminate TLS in a proxy such as Caddy in front of it: Blood's own TLS is not audited.
+namespace bl.server
+
+/// Hands every request to `bl.Web`. Routing happens in your application, so no routes are
+/// registered here; `http` calls `handle` for every request either way.
+pub layer Adapter: http.App needs { bl.Web } {
+    fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
+
+    fn handle(mut req: http.Request) -> http.Response {
+        match (try read_request(req)) {
+            .Ok(incoming) => write_response(bl.Web.respond(incoming))
+            .Err(_) => write_response(bl.Fail.BadRequest.to_resp())
+        }
+    }
+}
+
+/// Listens on `127.0.0.1:port` until SIGINT or SIGTERM, then finishes requests in flight.
+pub fn serve(port: u16) needs { bl.Web, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, http.RouteConflict } {
+    let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
+    defer { std.sys.SignalWatcher.close(move signals) catch { _ => {} } }
+    let listener = http.listen_on(http.LOOPBACK, port)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    provide { Adapter } {
+        http.serve_on_signals(listener, signals, http.ServeOptions {}) { _ => http.TickAction.Continue }?
+    }
+}
+
+priv fn read_request(req: http.Request) -> bl.Req fails { std.Malformed } {
+    let path = std.text.from_utf8_slice(req.path())?
+    let raw_query = std.text.from_utf8_slice(req.query())?
+    let body = std.text.from_utf8_slice(req.body_bytes())?
+    let block = req.head.headers
+    let start = block.off.to_u64()
+    let lines = std.text.from_utf8_slice(req.rx.view_of()[start..start + block.len.to_u64()])?
+    bl.Req {
+        method: method_name(req.method()).clone()
+        path
+        raw_query
+        body
+        headers: parse_headers(lines)
+    }
+}
+
+priv fn parse_headers(block: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for line in block.split("\r\n") {
+        match (try std.text.split_once(line, ":")) {
+            .Ok(parts) => out.push((parts.before.clone(), parts.after.trim().clone()))
+            .Err(_) => {}
+        }
+    }
+    out
+}
+
+priv fn method_name(method: http.Method) -> str {
+    match method {
+        .Get => "GET"
+        .Head => "HEAD"
+        .Post => "POST"
+        .Put => "PUT"
+        .Delete => "DELETE"
+        .Patch => "PATCH"
+        .Options => "OPTIONS"
+        .Connect => "CONNECT"
+        .Trace => "TRACE"
+        .Query => "QUERY"
+    }
+}
+
+/// `http` drops header names and values that could split the response, so a handler cannot
+/// inject a header by echoing user input.
+priv fn write_response(resp: bl.Resp) -> http.Response {
+    let out = http.Response.text(resp.status, resp.body.clone())
+    for pair in resp.headers {
+        out = if std.text.lower(pair.0) == "content-type" {
+            out.with_content_type(pair.1.clone())
+        } else {
+            out.with_added_header(pair.0.clone(), pair.1.clone())
+        }
+    }
+    out
+}

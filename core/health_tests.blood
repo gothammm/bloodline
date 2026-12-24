@@ -1,0 +1,43 @@
+namespace bl
+
+test "a new server is alive and ready" {
+    let health = Health.new()
+    assert health.healthz().status == 200
+    assert health.readyz().status == 200
+}
+
+test "a draining server is alive but takes no new traffic" {
+    let health = Health.new()
+    health.drain()
+    assert health.healthz().status == 200
+    assert health.readyz().status == 503
+    assert health.readyz().body == "draining"
+}
+
+test "a stopped server fails both checks and refuses requests" {
+    let health = Health.new()
+    health.stop()
+    assert health.healthz().status == 503
+    assert health.readyz().status == 503
+    assert !health.begin()
+}
+
+test "a stopped server cannot go back to draining" {
+    let health = Health.new()
+    health.stop()
+    health.drain()
+    assert health.state == .Stopped
+}
+
+test "draining finishes with the last request" {
+    let health = Health.new()
+    assert health.begin()
+    assert health.begin()
+    health.drain()
+    health.end()
+    assert !health.is_drained()
+    health.end()
+    assert health.is_drained()
+    health.end()
+    assert health.inflight == 0
+}

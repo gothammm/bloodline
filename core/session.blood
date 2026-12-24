@@ -1,74 +1,110 @@
-namespace core.session
+/// Login sessions: an unguessable id in a cookie, and the data in a store you can swap.
+namespace bl
 
-// Sessions: a store service (swap MemFs in tests, kv/redis in production),
-// a cookie helper, and CSRF protection derived from the session id.
-//
-// Semantics (each pinned by a test below):
-//   - put/get roundtrip through the store service
-//   - with_session stamps the session id from the incoming cookie value;
-//     no incoming id means no session (handlers create one explicitly)
-//   - the session cookie is HttpOnly + SameSite=Lax
-//   - CSRF: mutating methods (non-GET) require a token that matches the
-//     session-derived value; GET is exempt; a missing/mismatched token is 403
+const SESSION_COOKIE: str = "bl_session"
+
+pub struct Session {
+    pub id: str
+    pub data: str
+}
 
 pub service Sessions {
-    fn put(move id: str, move data: str) fails { std.sys.IoError }
-    fn get(id: str) -> Option<str>
-    fn delete(move id: str) fails { std.sys.IoError }
+    /// Stores `data` under a new random id.
+    fn create(data: str) -> Session fails { Fail }
+    /// The session with this id, if the store has it.
+    fn load(id: str) -> Option<Session>
+    fn save(session: Session) fails { Fail }
+    fn destroy(id: str) fails { Fail }
 }
 
-pub layer SessionFs: Sessions needs { std.sys.Fs } fails { std.sys.IoError } {
-    fn put(move id: str, move data: str) fails { std.sys.IoError } {
-        std.sys.write_text("sessions/${id}", data)?
+/// One file per session, under `sessions/`.
+pub layer Sessions.File: Sessions needs { std.sys.Fs, std.sys.Random } {
+    fn create(data: str) -> Session fails { Fail } {
+        let id = random_hex(16) catch {
+            _ => fail .Internal
+        }
+        let session = Session { id, data: data.clone() }
+        write_session(session)?
+        session
     }
-    fn get(id: str) -> Option<str> {
-        let ok = try { std.sys.Fs.exists("sessions/${id}")? } catch { _ => false }
-        if !ok {
+
+    fn load(id: str) -> Option<Session> {
+        if !is_session_id(id) {
             return .None
         }
-        let data = try {
-            std.sys.Fs.read_text("sessions/${id}")?
-        } catch {
-            _ => return .None
-        }
-        if data == "" {
-            return .None
-        }
-        .Some(data)
+        let data = std.sys.Fs.read_text("sessions/${id}") ?? return .None
+        .Some(Session { id: id.clone(), data })
     }
-    fn delete(move id: str) fails { std.sys.IoError } {
-        // Fs has no delete: overwrite with an empty tombstone; get treats it as gone
-        std.sys.write_text("sessions/${id}", "")?
+
+    fn save(session: Session) fails { Fail } {
+        write_session(session)?
     }
-}
 
-// The session cookie: HttpOnly so JS cannot read it, SameSite=Lax for CSRF.
-pub fn set_session_cookie(move resp: core.middleware.Resp, id: str) -> core.middleware.Resp {
-    let headers = resp.headers
-    headers.insert("set-cookie", "bl_session=${id}; HttpOnly; SameSite=Lax")
-    core.middleware.Resp { status: resp.status, body: resp.body, id: resp.id, ctype: resp.ctype, etag: resp.etag, headers: headers }
-}
-
-// Load the session data for a request, stamping the id on the Req.
-pub fn with_session(next: core.middleware.Req -> Result<core.middleware.Resp, core.errors.ApiFail> from { next }, req: core.middleware.Req, move incoming: str) -> Result<core.middleware.Resp, core.errors.ApiFail> needs { Sessions } fails { std.sys.IoError } {
-    let sid = if req.session_id != "" { req.session_id.clone() } else { incoming }
-    let ctx = core.middleware.Req { method: req.method.clone(), path: req.path.clone(), content_len: req.content_len, params: req.params.clone(), query_str: req.query_str.clone(), trace_id: req.trace_id.clone(), span_id: req.span_id.clone(), session_id: sid, csrf_token: req.csrf_token.clone() }
-    next(ctx)
-}
-
-// The CSRF token for a session: derived, deterministic, swappable for
-// random-per-form tokens later.
-pub fn csrf_token_for(session_id: str) -> str {
-    core.static.etag_of(session_id)
-}
-
-// Mutating methods must present a matching token. GET/HEAD/OPTIONS are exempt.
-pub fn require_csrf(next: core.middleware.Req -> Result<core.middleware.Resp, core.errors.ApiFail> from { next }, req: core.middleware.Req) -> Result<core.middleware.Resp, core.errors.ApiFail> {
-    let safe = req.method == "GET" || req.method == "HEAD" || req.method == "OPTIONS"
-    if !safe {
-        if req.session_id == "" || req.csrf_token != csrf_token_for(req.session_id) {
-            return .Err(core.errors.ApiFail.Forbidden)
+    fn destroy(id: str) fails { Fail } {
+        if !is_session_id(id) {
+            return
+        }
+        std.sys.Fs.remove("sessions/${id}") catch {
+            std.sys.IoError { kind, .. } if kind is .NotFound => {}
+            _ => fail .Internal
         }
     }
-    next(req)
+}
+
+/// Loads the session named by the request's cookie. An id the store does not know is ignored,
+/// so an invented cookie never looks like a login.
+pub fn sessions(req: Req, next: Req -> Resp from { next }) -> Resp needs { Sessions } {
+    let session: Option<Session> = match req.cookie(SESSION_COOKIE) {
+        .Some(id) => Sessions.load(id)
+        .None => .None
+    }
+    next(Req { session, ..req.clone() })
+}
+
+/// Sends the session cookie. Scripts cannot read it, and it only travels over HTTPS
+/// (browsers also accept it on localhost).
+pub fn Resp.with_session(move resp: Resp, session: Session) -> Resp {
+    resp.with_added_header("set-cookie", "${SESSION_COOKIE}=${session.id}; Path=/; HttpOnly; Secure; SameSite=Lax")
+}
+
+/// Tells the browser to forget the session cookie.
+pub fn Resp.without_session(move resp: Resp) -> Resp {
+    resp.with_added_header("set-cookie", "${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0")
+}
+
+/// The token a page must send back in `x-csrf-token`. It is derived from the secret session id
+/// and does not reveal it.
+pub fn csrf_token(session: Session) -> str {
+    let tag = std.crypto.hmac_sha256(session.id, "bloodline-csrf")
+    let bytes: Vec<u8> = []
+    for b in tag {
+        bytes.push(b)
+    }
+    std.text.to_hex(bytes)
+}
+
+priv fn write_session(session: Session) needs { std.sys.Fs } fails { Fail } {
+    if !is_session_id(session.id) {
+        fail .Internal
+    }
+    try {
+        std.sys.Fs.make_dir_all("sessions")?
+        std.sys.Fs.write_atomic("sessions/${session.id}", session.data)?
+    } catch {
+        _ => fail .Internal
+    }
+}
+
+/// Exactly the shape `create` produces. Ids become file names, so nothing else may reach the disk.
+priv fn is_session_id(id: str) -> bool {
+    if id.len() != 32 {
+        return false
+    }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+            return false
+        }
+    }
+    true
 }

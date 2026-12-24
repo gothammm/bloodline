@@ -1,91 +1,68 @@
-namespace core.supervisor
+/// Supervision in the style of Erlang/OTP: run a job, and run it again when it fails.
+///
+///   Permanent  restart after a failure and after a clean exit
+///   Transient  restart after a failure only
+///   Temporary  never restart
+///
+/// Waits double with each failure in a row, up to `max_backoff_ms`. A clean exit resets them.
+/// Sleeps go through `std.tasks`, so tests run on virtual time.
+namespace bl
 
-// OTP-style supervision over Blood's scoped tasks. A child is a call that
-// returns Result; the supervisor re-invokes it with exponential backoff on a
-// VIRTUAL clock (tests provide Tasks.Deterministic, so no real waiting).
-//
-// Restart semantics (each pinned by a test below):
-//   Permanent  — always restarted: on failure with backoff, on clean exit too
-//   Transient  — restarted only after a failure; a clean exit ends supervision
-//   Temporary  — never restarted; first exit (clean or not) ends supervision
-//
-//   failures are consecutive; a clean exit resets the backoff counter
-//   more than policy.max_restarts consecutive failures -> GaveUp
-//   policy.max_attempts bounds total runs in tests (a permanent child that
-//   keeps exiting cleanly would otherwise loop forever)
-
-@derive(Eq) pub enum Restart {
+@derive(Copy, Eq)
+pub enum Restart {
     Permanent
     Transient
     Temporary
 }
 
-pub struct Policy {
-    pub max_restarts: u64
-    pub max_attempts: u64
-    pub backoff_ms: i64
+pub struct RestartPolicy {
+    /// Failures in a row to tolerate before giving up.
+    pub max_restarts: u64 = 5
+    pub backoff_ms: i64 = 100
+    pub max_backoff_ms: i64 = 30_000
+    /// Stop after this many runs. `0` means no limit; tests of permanent jobs set it.
+    pub max_runs: u64 = 0
 }
 
+/// How supervision ended, with the number of runs.
+@derive(Copy, Eq)
 pub enum Outcome {
-    Stable(u64)
+    /// The job ended and its restart rule says to leave it.
+    Finished(u64)
+    /// The job failed more times in a row than the policy allows.
     GaveUp(u64)
+    /// The job reached `max_runs`.
+    RunLimit(u64)
 }
 
-pub fn supervise<Ctx>(mut ctx: Ctx, run: (mut Ctx) -> Result<(), core.errors.ApiFail> from { run }, restart: Restart, policy: Policy) -> Outcome needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
-    let attempts: u64 = 0
-    let fails: u64 = 0
-    let delays: Vec<u64> = Vec.new()
+pub fn supervise<T>(mut job: T, restart: Restart, policy: RestartPolicy, run: (mut T) -> Result<(), Fail> from { run }) -> Outcome needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    let runs: u64 = 0
+    let failures: u64 = 0
     loop {
-        if attempts >= policy.max_attempts {
-            return .Stable(attempts)
+        let failed = run(mut job).is_err()
+        runs += 1
+        failures = if failed { failures + 1 } else { 0 }
+        if restart == .Temporary || (restart == .Transient && !failed) {
+            return .Finished(runs)
         }
-        attempts += 1
-        match run(mut ctx) {
-            .Ok(()) => {
-                match restart {
-                    .Permanent => {
-                        if attempts >= policy.max_attempts {
-                            return .Stable(attempts)
-                        }
-                        std.tasks.sleep(std.time.millis(policy.backoff_ms))?
-                        delays.push(policy.backoff_ms.to_u64())
-                    }
-                    .Transient => {
-                        return .Stable(attempts)
-                    }
-                    .Temporary => {
-                        return .Stable(attempts)
-                    }
-                }
-            }
-            .Err(_) => {
-                if restart == .Temporary {
-                    return .Stable(attempts)
-                }
-                fails += 1
-                if fails > policy.max_restarts {
-                    return .GaveUp(attempts)
-                }
-                let delay = policy.backoff_ms
-                for _i in 0..(fails - 1) {
-                    delay = delay * 2
-                }
-                std.tasks.sleep(std.time.millis(delay))?
-                delays.push(delay.to_u64())
-            }
+        if failures > policy.max_restarts {
+            return .GaveUp(runs)
         }
+        if policy.max_runs > 0 && runs >= policy.max_runs {
+            return .RunLimit(runs)
+        }
+        std.tasks.sleep(std.time.millis(backoff(policy, failures)))?
     }
 }
 
-// The tree: two children supervised independently (one-for-one). Static
-// composition again: each child runs in its own supervisor loop; a failing
-// child never touches the other one's counters.
-pub fn supervise_pair<CtxA, CtxB>(mut a: CtxA, run_a: (mut CtxA) -> Result<(), core.errors.ApiFail> from { run_a }, mut b: CtxB, run_b: (mut CtxB) -> Result<(), core.errors.ApiFail> from { run_b }, policy: Policy) -> (Outcome, Outcome) needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
-    let oa = try { core.supervisor.supervise(mut a, run_a, .Transient, policy)? } catch {
-        std.tasks.Cancelled { .. } => .Stable(0)
+/// The wait before the next run, in milliseconds.
+priv fn backoff(policy: RestartPolicy, failures: u64) -> i64 {
+    let delay = policy.backoff_ms
+    for _ in 1..std.num.max(failures, 1) {
+        if delay >= policy.max_backoff_ms / 2 {
+            return policy.max_backoff_ms
+        }
+        delay *= 2
     }
-    let ob = try { core.supervisor.supervise(mut b, run_b, .Transient, policy)? } catch {
-        std.tasks.Cancelled { .. } => .Stable(0)
-    }
-    (oa, ob)
+    std.num.min(delay, policy.max_backoff_ms)
 }

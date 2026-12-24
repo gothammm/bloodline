@@ -1,0 +1,69 @@
+namespace bl
+
+const TEST_ID: str = "0123456789abcdef0123456789abcdef"
+
+priv fn whoami(req: Req) -> Resp fails { Fail } {
+    Resp.text(200, require_session(req)?.data.clone())
+}
+
+priv fn visit(cookie: str) -> Resp needs { Sessions } {
+    sessions(Req.get("/me").with_header("cookie", "bl_session=${cookie}")) { req => recover(try whoami(req)) }
+}
+
+test "a session can be created, changed and destroyed" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, Sessions.File } {
+        let session = Sessions.create("ada")?
+        assert visit(session.id).body == "ada"
+        Sessions.save(Session { data: "grace", ..session.clone() })?
+        assert visit(session.id).body == "grace"
+        Sessions.destroy(session.id)?
+        assert visit(session.id).status == 401
+        Sessions.destroy(session.id)?
+    }
+}
+
+test "a cookie the store does not know is not a login" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, Sessions.File } {
+        assert visit(TEST_ID).status == 401
+        assert visit("").status == 401
+    }
+}
+
+test "a session id cannot reach files outside the store" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, Sessions.File } {
+        std.sys.Fs.make_dir_all("sessions")?
+        std.sys.write_text("secrets.txt", "topsecret")?
+        assert Sessions.load("../secrets.txt").is_none()
+        assert (try Sessions.save(Session { id: "../secrets.txt", data: "x" })).is_err()
+        Sessions.destroy("../secrets.txt")?
+        assert std.sys.Fs.read_text("secrets.txt")? == "topsecret"
+    }
+}
+
+test "the session cookie is protected" {
+    let resp = Resp.empty(200).with_session(Session { id: TEST_ID, data: "" })
+    assert (resp.header("set-cookie") ?? "") == "bl_session=${TEST_ID}; Path=/; HttpOnly; Secure; SameSite=Lax"
+    assert (Resp.empty(200).without_session().header("set-cookie") ?? "").contains("Max-Age=0")
+}
+
+test "csrf: reading needs no token" {
+    assert (try require_csrf(Req.get("/tasks"))).is_ok()
+}
+
+test "csrf: changing needs the session's own token" {
+    let session = Session { id: TEST_ID, data: "ada" }
+    let req = Req { session: .Some(session.clone()), ..Req.post("/tasks", "") }
+    assert (try require_csrf(req)) is .Err(Fail.Forbidden)
+    assert (try require_csrf(req.clone().with_header("x-csrf-token", "nope"))) is .Err(Fail.Forbidden)
+    assert (try require_csrf(req.clone().with_header("x-csrf-token", csrf_token(session)))).is_ok()
+    let other = Session { id: "ffffffffffffffffffffffffffffffff", data: "eve" }
+    assert (try require_csrf(req.clone().with_header("x-csrf-token", csrf_token(other)))) is .Err(Fail.Forbidden)
+}
+
+test "csrf: changing without a session is refused" {
+    assert (try require_csrf(Req.post("/tasks", ""))) is .Err(Fail.Forbidden)
+}
+
+test "csrf: the token does not contain the session id" {
+    assert !csrf_token(Session { id: TEST_ID, data: "" }).contains(TEST_ID)
+}

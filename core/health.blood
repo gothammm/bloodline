@@ -1,0 +1,70 @@
+/// Health checks that let a load balancer drain a server before it stops.
+///
+///   Ready    -> /healthz 200, /readyz 200
+///   Draining -> /healthz 200, /readyz 503   (finish current requests, take no new traffic)
+///   Stopped  -> /healthz 503, /readyz 503
+namespace bl
+
+@derive(Copy, Eq)
+pub enum HealthState {
+    Ready
+    Draining
+    Stopped
+}
+
+pub struct Health {
+    pub state: HealthState = .Ready
+    pub inflight: u64 = 0
+}
+
+pub fn Health.new() -> Health {
+    Health {}
+}
+
+pub fn Health.drain(mut health: Health) {
+    if health.state == .Ready {
+        health.state = .Draining
+    }
+}
+
+pub fn Health.stop(mut health: Health) {
+    health.state = .Stopped
+}
+
+/// Counts a request in. Returns `false` once the server has stopped.
+pub fn Health.begin(mut health: Health) -> bool {
+    if health.state == .Stopped {
+        return false
+    }
+    health.inflight += 1
+    true
+}
+
+pub fn Health.end(mut health: Health) {
+    if health.inflight > 0 {
+        health.inflight -= 1
+    }
+}
+
+/// Whether a draining server has finished its last request.
+pub fn Health.is_drained(health: Health) -> bool {
+    health.state != .Ready && health.inflight == 0
+}
+
+/// `/healthz`: is the process alive?
+pub fn Health.healthz(health: Health) -> Resp {
+    Resp.text(if health.state == .Stopped { 503 } else { 200 }, health.label())
+}
+
+/// `/readyz`: should it receive traffic?
+pub fn Health.readyz(health: Health) -> Resp {
+    Resp.text(if health.state == .Ready { 200 } else { 503 }, health.label())
+}
+
+priv fn Health.label(health: Health) -> str {
+    match health.state {
+        .Ready => "ready"
+        .Draining => "draining"
+        .Stopped => "stopped"
+    }
+}

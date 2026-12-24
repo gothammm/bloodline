@@ -1,0 +1,36 @@
+/// Guards are checks that run before a handler. A guard either returns or fails, so a protected
+/// route reads as a list of its requirements:
+///
+///   bl.limit_body(req, 64 * 1024)?
+///   bl.require_csrf(req)?
+namespace bl
+
+/// 413 when the body is larger than `max_bytes`.
+pub fn limit_body(req: Req, max_bytes: u64) fails { Fail } {
+    if req.body.len() > max_bytes {
+        fail .PayloadTooLarge
+    }
+}
+
+/// The current session, or 401.
+pub fn require_session(req: Req) -> Session fails { Fail } {
+    let .Some(session) = req.session else {
+        fail .Unauthorized
+    }
+    session.clone()
+}
+
+/// 403 unless a changing request carries its session's token in `x-csrf-token`.
+/// Requests that only read are let through.
+pub fn require_csrf(req: Req) fails { Fail } {
+    if req.is_safe() {
+        return
+    }
+    let .Some(session) = req.session else {
+        fail .Forbidden
+    }
+    let sent = req.header("x-csrf-token") ?? ""
+    if !std.crypto.ct_eq(sent, csrf_token(session)) {
+        fail .Forbidden
+    }
+}

@@ -1,0 +1,66 @@
+/// Layers wrap the rest of the request. They always produce a response, so they nest cleanly:
+///
+///   bl.trace(req) { req =>
+///       bl.access_log(req) { req =>
+///           bl.secure_headers(req) { req =>
+///               bl.recover(try routes(req))
+///           }
+///       }
+///   }
+///
+/// Read the nesting from the outside in. `recover` sits innermost, so every layer above it,
+/// including the access log, sees the final status.
+namespace bl
+
+/// Turns a failure into its response. A successful response passes through untouched.
+pub fn recover(move result: Result<Resp, Fail>) -> Resp {
+    match result {
+        .Ok(resp) => resp
+        .Err(failure) => failure.to_resp()
+    }
+}
+
+/// Gives the request a trace id and echoes it in `x-trace-id`.
+/// A well-formed incoming id is kept, so one id follows a request across services.
+pub fn trace(req: Req, next: Req -> Resp from { next }) -> Resp needs { std.sys.Random } {
+    let incoming = req.header("x-trace-id") ?? ""
+    let trace_id = if is_trace_id(incoming) { incoming } else { random_hex(16) ?? "untraced" }
+    let resp = next(Req { trace_id: trace_id.clone(), span_id: "1", ..req.clone() })
+    resp.with_header("x-trace-id", trace_id)
+}
+
+/// Writes one line per request: `GET /tasks -> 200 trace=...`
+pub fn access_log(req: Req, next: Req -> Resp from { next }) -> Resp needs { Log } {
+    let resp = next(req)
+    Log.line("${req.method} ${req.path} -> ${resp.status} trace=${req.trace_id}")
+    resp
+}
+
+/// Adds browser protections. A header the handler already set is left alone.
+pub fn secure_headers(req: Req, next: Req -> Resp from { next }) -> Resp {
+    next(req)
+        .with_default_header("x-content-type-options", "nosniff")
+        .with_default_header("x-frame-options", "DENY")
+        .with_default_header("referrer-policy", "no-referrer")
+        .with_default_header("content-security-policy", "default-src 'self'")
+}
+
+/// Letters, digits, `-` and `_` only, so an incoming id cannot forge a log line.
+priv fn is_trace_id(text: str) -> bool {
+    if text == "" || text.len() > 64 {
+        return false
+    }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+/// `count` random bytes as lowercase hex.
+priv fn random_hex(count: u64) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    std.text.to_hex(std.sys.Random.bytes(count)?)
+}

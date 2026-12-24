@@ -1,0 +1,120 @@
+/// Static files, with ETags, conditional requests and byte ranges.
+///
+/// Files must be UTF-8 text (HTML, CSS, JavaScript, JSON, SVG). Serve images and fonts from the
+/// proxy in front of Bloodline.
+namespace bl
+
+/// Serves `path` from under `root`. A path ending in `/` serves its `index.html`.
+pub fn serve_file(root: str, path: str, req: Req) -> Resp needs { std.sys.Fs } fails { Fail } {
+    let name = if path == "" || path.ends_with("/") { "${path}index.html" } else { path.clone() }
+    if !is_safe_path(name) {
+        fail .NotFound
+    }
+    let body = read_asset(std.path.join(root, name))?
+    let etag = etag_of(body)
+    if matches_etag(req.header("if-none-match") ?? "", etag) {
+        return Resp.empty(304).with_header("etag", etag)
+    }
+    let size = body.len()
+    let resp = match parse_range(req.header("range") ?? "", size)? {
+        .Some(range) if is_text_range(body, range) => {
+            let (start, end) = range
+            Resp { status: 206, body: body[start..end].clone() }
+                .with_header("content-range", "bytes ${start}-${end - 1}/${size}")
+        }
+        _ => Resp { body }
+    }
+    resp
+        .with_header("content-type", content_type(name))
+        .with_header("etag", etag)
+        .with_header("accept-ranges", "bytes")
+}
+
+pub fn content_type(path: str) -> str {
+    if path.ends_with(".html") { "text/html; charset=utf-8" }
+    else if path.ends_with(".css") { "text/css; charset=utf-8" }
+    else if path.ends_with(".js") { "text/javascript; charset=utf-8" }
+    else if path.ends_with(".json") { "application/json" }
+    else if path.ends_with(".svg") { "image/svg+xml" }
+    else if path.ends_with(".txt") { "text/plain; charset=utf-8" }
+    else { "application/octet-stream" }
+}
+
+/// A quoted BLAKE3 digest of the body.
+pub fn etag_of(body: str) -> str {
+    let hasher = std.hash.Blake3.new()
+    hasher.update(body)
+    let digest = hasher.finish()
+    let head: Vec<u8> = []
+    for i in 0..16 {
+        head.push(digest[i])
+    }
+    "\"${std.text.to_hex(head)}\""
+}
+
+/// Rejects anything that could leave `root`, and hidden files such as `.env`.
+priv fn is_safe_path(path: str) -> bool {
+    if path.starts_with("/") || path.contains("\\") || path.contains("\0") {
+        return false
+    }
+    for part in path.split("/") {
+        if part == "" || part.starts_with(".") {
+            return false
+        }
+    }
+    true
+}
+
+priv fn read_asset(path: str) -> str needs { std.sys.Fs } fails { Fail } {
+    std.sys.Fs.read_text(path) catch {
+        std.Malformed { .. } => fail .UnsupportedMediaType
+        std.sys.IoError { kind, .. } => match kind {
+            .NotFound | .IsDir | .NotDir => fail .NotFound
+            _ => fail .Internal
+        }
+    }
+}
+
+priv fn matches_etag(header: str, etag: str) -> bool {
+    for candidate in header.split(",") {
+        let tag = candidate.trim()
+        if tag == "*" || tag == etag || tag == "W/${etag}" {
+            return true
+        }
+    }
+    false
+}
+
+/// Reads `bytes=a-b`, `bytes=a-` and `bytes=-n` into a half-open range. As HTTP asks, a header
+/// that makes no sense is ignored, and one that points past the end is a 416.
+priv fn parse_range(header: str, size: u64) -> Option<(u64, u64)> fails { Fail } {
+    if !header.starts_with("bytes=") || header.contains(",") {
+        return .None
+    }
+    let spec = header[6..].clone()
+    let parts = spec.split("-")
+    if parts.len() != 2 {
+        return .None
+    }
+    if parts[0] == "" {
+        let count = std.num.parse_u64(parts[1]) ?? return .None
+        if count == 0 || size == 0 {
+            fail .RangeNotSatisfiable(size)
+        }
+        return .Some((size - std.num.min(count, size), size))
+    }
+    let start = std.num.parse_u64(parts[0]) ?? return .None
+    let last = if parts[1] == "" { std.u64.MAX } else { std.num.parse_u64(parts[1]) ?? return .None }
+    if last < start {
+        return .None
+    }
+    if start >= size {
+        fail .RangeNotSatisfiable(size)
+    }
+    .Some((start, std.num.min(last, size - 1) + 1))
+}
+
+/// A range that would cut a character in half is answered with the whole file instead.
+priv fn is_text_range(body: str, range: (u64, u64)) -> bool {
+    body.is_char_boundary(range.0) && body.is_char_boundary(range.1)
+}

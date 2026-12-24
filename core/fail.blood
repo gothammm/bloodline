@@ -1,0 +1,84 @@
+/// Everything that can go wrong in a handler, and the one response each becomes.
+///
+/// Handlers write `fail .NotFound`. The `recover` layer turns that into a status and a JSON body.
+namespace bl
+
+@derive(std.Json, Eq)
+pub struct FieldError {
+    pub field: str
+    pub message: str
+}
+
+pub enum Fail {
+    BadRequest
+    Unauthorized
+    Forbidden
+    NotFound
+    /// Carries the methods the path does accept, for the `Allow` header.
+    MethodNotAllowed(str)
+    Conflict
+    PayloadTooLarge
+    UnsupportedMediaType
+    /// Carries the full size of the file, for the `Content-Range` header.
+    RangeNotSatisfiable(u64)
+    Validation(Vec<FieldError>)
+    TooManyRequests
+    Internal
+    NotImplemented
+    BadGateway
+    ServiceUnavailable
+    GatewayTimeout
+}
+
+/// The body of every error response: `{"error":"validation","fields":[...]}`.
+@derive(std.Json)
+priv struct ErrorBody {
+    error: str
+    fields: Vec<FieldError>
+}
+
+/// A validation failure for one field: `fail bl.invalid("title", "required")`.
+pub fn invalid(field: str, message: str) -> Fail {
+    .Validation([FieldError { field: field.clone(), message: message.clone() }])
+}
+
+/// The status code and the name used in the JSON body. This table is the whole mapping.
+priv fn describe(failure: Fail) -> (u16, str) {
+    match failure {
+        .BadRequest => (400, "bad_request")
+        .Unauthorized => (401, "unauthorized")
+        .Forbidden => (403, "forbidden")
+        .NotFound => (404, "not_found")
+        .MethodNotAllowed(_) => (405, "method_not_allowed")
+        .Conflict => (409, "conflict")
+        .PayloadTooLarge => (413, "payload_too_large")
+        .UnsupportedMediaType => (415, "unsupported_media_type")
+        .RangeNotSatisfiable(_) => (416, "range_not_satisfiable")
+        .Validation(_) => (422, "validation")
+        .TooManyRequests => (429, "too_many_requests")
+        .Internal => (500, "internal")
+        .NotImplemented => (501, "not_implemented")
+        .BadGateway => (502, "bad_gateway")
+        .ServiceUnavailable => (503, "service_unavailable")
+        .GatewayTimeout => (504, "gateway_timeout")
+    }
+}
+
+pub fn Fail.status(failure: Fail) -> u16 {
+    describe(failure).0
+}
+
+/// The response this failure becomes.
+pub fn Fail.to_resp(failure: Fail) -> Resp {
+    let (status, error) = describe(failure)
+    let fields: Vec<FieldError> = match failure {
+        .Validation(fields) => fields.clone()
+        _ => []
+    }
+    let resp = Resp.json(status, ErrorBody { error, fields })
+    match failure {
+        .MethodNotAllowed(allow) => resp.with_header("allow", allow)
+        .RangeNotSatisfiable(size) => resp.with_header("content-range", "bytes */${size}")
+        _ => resp
+    }
+}

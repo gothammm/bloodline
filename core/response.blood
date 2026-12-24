@@ -1,0 +1,51 @@
+/// The response a handler returns.
+namespace bl
+
+pub struct Resp {
+    pub status: u16 = 200
+    pub body: str = ""
+    /// Name and value pairs. A name may repeat, which `Set-Cookie` relies on.
+    pub headers: Vec<(str, str)> = []
+}
+
+pub fn Resp.text(status: u16, move body: str) -> Resp {
+    Resp { status, body }.with_header("content-type", "text/plain; charset=utf-8")
+}
+
+pub fn Resp.html(status: u16, move body: str) -> Resp {
+    Resp { status, body }.with_header("content-type", "text/html; charset=utf-8")
+}
+
+/// Encodes any `@derive(std.Json)` value.
+pub fn Resp.json<T: std.Json>(status: u16, value: T) -> Resp {
+    Resp { status, body: std.json.encode(value) }.with_header("content-type", "application/json")
+}
+
+pub fn Resp.empty(status: u16) -> Resp {
+    Resp { status }
+}
+
+/// The first header with this name, ignoring case.
+pub fn Resp.header(resp: Resp, name: str) -> Option<str> {
+    find_header(resp.headers, name)
+}
+
+/// Sets a header, replacing any earlier value.
+pub fn Resp.with_header(move resp: Resp, name: str, value: str) -> Resp {
+    resp.headers.retain { pair => !same_name(pair.0, name) }
+    resp.with_added_header(name, value)
+}
+
+/// Sets a header only when the handler has not. Layers use this so handlers stay in charge.
+pub fn Resp.with_default_header(move resp: Resp, name: str, value: str) -> Resp {
+    if resp.header(name).is_some() {
+        return resp
+    }
+    resp.with_added_header(name, value)
+}
+
+/// Adds a header next to any earlier ones with the same name.
+pub fn Resp.with_added_header(move resp: Resp, name: str, value: str) -> Resp {
+    resp.headers.push((name.clone(), value.clone()))
+    resp
+}

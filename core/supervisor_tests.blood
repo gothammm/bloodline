@@ -1,0 +1,51 @@
+namespace bl
+
+/// A job that fails on the runs listed in `fail_on`, counting from 1.
+priv struct TestJob {
+    runs: u64 = 0
+    fail_on: Vec<u64> = []
+}
+
+priv fn run_job(mut job: TestJob) -> Result<(), Fail> {
+    job.runs += 1
+    if job.fail_on.contains(job.runs) { .Err(.Internal) } else { .Ok(()) }
+}
+
+test "transient: restarts until a clean exit" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let job = TestJob { fail_on: [1, 2] }
+        assert supervise(mut job, .Transient, RestartPolicy {}) { mut j => run_job(mut j) }? == .Finished(3)
+    }
+}
+
+test "temporary: runs once even when it fails" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let job = TestJob { fail_on: [1] }
+        assert supervise(mut job, .Temporary, RestartPolicy {}) { mut j => run_job(mut j) }? == .Finished(1)
+    }
+}
+
+test "gives up after too many failures in a row" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let job = TestJob { fail_on: [1, 2, 3, 4, 5] }
+        assert supervise(mut job, .Transient, RestartPolicy { max_restarts: 3 }) { mut j => run_job(mut j) }? == .GaveUp(4)
+    }
+}
+
+test "permanent: a clean exit resets the failure count" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let job = TestJob { fail_on: [1, 3, 5, 7] }
+        let policy = RestartPolicy { max_restarts: 1, max_runs: 8 }
+        assert supervise(mut job, .Permanent, policy) { mut j => run_job(mut j) }? == .RunLimit(8)
+    }
+}
+
+test "waits double, stay under the cap and never overflow" {
+    let policy = RestartPolicy { backoff_ms: 100, max_backoff_ms: 1_000 }
+    assert backoff(policy, 0) == 100
+    assert backoff(policy, 1) == 100
+    assert backoff(policy, 2) == 200
+    assert backoff(policy, 4) == 800
+    assert backoff(policy, 5) == 1_000
+    assert backoff(policy, 1_000_000) == 1_000
+}

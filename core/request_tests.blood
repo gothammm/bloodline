@@ -1,0 +1,58 @@
+namespace bl
+
+@derive(std.Json, Eq)
+priv struct TestTitle {
+    title: str
+}
+
+test "a target splits into path and query" {
+    let req = Req.get("/tasks?page=2&per_page=20")
+    assert req.path == "/tasks"
+    assert (req.query("page") ?? "") == "2"
+    assert (req.query("per_page") ?? "") == "20"
+    assert req.query("missing").is_none()
+}
+
+test "query values are decoded" {
+    let req = Req.get("/tasks?title=buy%20milk+now")
+    assert (req.query("title") ?? "") == "buy milk now"
+}
+
+test "query values may contain an equals sign" {
+    assert (Req.get("/x?token=a=b==").query("token") ?? "") == "a=b=="
+}
+
+test "header names ignore case" {
+    let req = Req.get("/").with_header("Content-Type", "text/plain")
+    assert (req.header("content-type") ?? "") == "text/plain"
+    assert req.header("content").is_none()
+}
+
+test "cookies are read by exact name" {
+    let req = Req.get("/").with_header("cookie", "theme=dark; bl_session=abc=1")
+    assert (req.cookie("theme") ?? "") == "dark"
+    assert (req.cookie("bl_session") ?? "") == "abc=1"
+    assert req.cookie("session").is_none()
+}
+
+test "a numeric parameter that is not a number is a 422 naming it" {
+    let req = Req { params: [("id", "abc")], ..Req.get("/tasks/abc") }
+    let resp = match (try req.param_u64("id")) {
+        .Ok(_) => Resp.empty(200)
+        .Err(failure) => failure.to_resp()
+    }
+    assert resp.status == 422
+    assert resp.body.contains("\"field\":\"id\"")
+}
+
+test "a JSON body decodes into a type" {
+    let body = Req.post("/tasks", "{\"title\":\"ship it\"}").json<TestTitle>()?
+    assert body.title == "ship it"
+}
+
+test "a JSON body that does not fit is a 400" {
+    for body in ["", "{", "{\"title\":7}", "{}"] {
+        let result = try Req.post("/tasks", body.clone()).json<TestTitle>()
+        assert result is .Err(Fail.BadRequest)
+    }
+}

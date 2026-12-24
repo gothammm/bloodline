@@ -1,0 +1,7 @@
+/// An application: one request in, one response out. Implement it as a layer, and both the HTTP
+/// server and your tests can drive it.
+namespace bl
+
+pub service Web {
+    fn respond(req: Req) -> Resp
+}

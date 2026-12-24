@@ -1,0 +1,141 @@
+namespace bl
+
+@derive(Eq, Show)
+priv enum TestRoute {
+    Home
+    List
+    Create
+    Latest
+    Show
+    Remove
+    Reply
+    Other
+}
+
+priv fn test_router() -> Router<TestRoute> {
+    Router.new<TestRoute>()
+        .get("/", TestRoute.Home)
+        .get("/tasks", TestRoute.List)
+        .post("/tasks", TestRoute.Create)
+        .get("/tasks/{id}", TestRoute.Show)
+        .delete("/tasks/{id}", TestRoute.Remove)
+        .get("/tasks/latest", TestRoute.Latest)
+        .get("/tasks/{id}/replies/{reply}", TestRoute.Reply)
+}
+
+priv fn routed(req: Req) -> TestRoute fails { Fail } {
+    test_router().resolve(req)?.0.clone()
+}
+
+/// The status a request gets from routing alone.
+priv fn status(req: Req) -> u16 {
+    match (try routed(req)) {
+        .Ok(_) => 200
+        .Err(failure) => failure.status()
+    }
+}
+
+test "a literal path finds its route" {
+    assert routed(Req.get("/tasks"))? == .List
+    assert routed(Req.get("/"))? == .Home
+}
+
+test "parameters are captured by name" {
+    let (route, req) = test_router().resolve(Req.get("/tasks/7/replies/11"))?
+    assert route == .Reply
+    assert (req.param("id") ?? "") == "7"
+    assert (req.param("reply") ?? "") == "11"
+    assert req.param("nope").is_none()
+}
+
+test "parameters are percent-decoded after the path is split" {
+    let (_, req) = test_router().resolve(Req.get("/tasks/a%2Fb%20c"))?
+    assert (req.param("id") ?? "") == "a/b c"
+}
+
+test "a literal beats a parameter at the same position" {
+    assert routed(Req.get("/tasks/latest"))? == .Latest
+    assert routed(Req.get("/tasks/7"))? == .Show
+}
+
+test "the leftmost literal decides, whatever the registration order" {
+    let router = Router.new<TestRoute>()
+        .get("/a/{x}/c", TestRoute.Other)
+        .get("/a/b/{y}", TestRoute.Latest)
+    let (route, _) = router.resolve(Req.get("/a/b/c"))?
+    assert route == .Latest
+}
+
+test "the first of two identical routes wins" {
+    let router = Router.new<TestRoute>().get("/x", TestRoute.Home).get("/x", TestRoute.Other)
+    let (route, _) = router.resolve(Req.get("/x"))?
+    assert route == .Home
+}
+
+test "a trailing slash is a different path" {
+    assert status(Req.get("/tasks/42/")) == 404
+    assert status(Req.get("/tasks/")) == 404
+}
+
+test "a parameter never matches an empty segment" {
+    assert status(Req.get("/tasks//replies/1")) == 404
+}
+
+test "unknown paths are 404" {
+    assert status(Req.get("/nope")) == 404
+    assert status(Req.get("/tasks/42/extra")) == 404
+}
+
+test "a known path with the wrong method is a 405 that lists the right ones" {
+    let resp = match (try test_router().resolve(Req.new("PUT", "/tasks/42"))) {
+        .Ok(_) => Resp.empty(200)
+        .Err(failure) => failure.to_resp()
+    }
+    assert resp.status == 405
+    assert (resp.header("allow") ?? "") == "GET, DELETE"
+}
+
+test "HEAD uses the GET route" {
+    assert routed(Req.new("HEAD", "/tasks"))? == .List
+}
+
+test "resolving keeps everything layers put on the request" {
+    let req = Req {
+        trace_id: "t1"
+        session: .Some(Session { id: "s1", data: "ada" })
+        ..Req.get("/tasks/1?x=1").with_header("accept", "text/plain")
+    }
+    let (_, seen) = test_router().resolve(req)?
+    assert seen.trace_id == "t1"
+    assert require_session(seen)?.data == "ada"
+    assert (seen.query("x") ?? "") == "1"
+    assert (seen.header("accept") ?? "") == "text/plain"
+}
+
+test "precedence holds with random extra routes registered around it" {
+    verify.property(seed: 494, trials: 64) { mut t =>
+        let router = with_noise(Router.new<TestRoute>(), t.pick(4))
+            .get("/tasks/{id}", TestRoute.Show)
+            .get("/tasks/latest", TestRoute.Latest)
+            .get("/tasks/{id}/replies/{reply}", TestRoute.Reply)
+        let router = with_noise(move router, t.pick(4))
+        finds(router, "/tasks/latest", .Latest)
+            && finds(router, "/tasks/7", .Show)
+            && finds(router, "/tasks/7/replies/9", .Reply)
+    }
+}
+
+priv fn with_noise(move router: Router<TestRoute>, count: u64) -> Router<TestRoute> {
+    let patterns: Vec<str> = ["/{a}", "/other/{x}", "/{a}/{b}", "/tasks/{id}/notes/{note}"]
+    for i in 0..count {
+        router = router.get(patterns[i], TestRoute.Other)
+    }
+    router
+}
+
+priv fn finds(router: Router<TestRoute>, path: str, want: TestRoute) -> bool {
+    match (try router.resolve(Req.get(path))) {
+        .Ok(hit) => hit.0 == want
+        .Err(_) => false
+    }
+}

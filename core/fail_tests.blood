@@ -1,0 +1,40 @@
+namespace bl
+
+test "each failure has its own status and JSON body" {
+    let resp = Fail.NotFound.to_resp()
+    assert resp.status == 404
+    assert resp.body == "{\"error\":\"not_found\",\"fields\":[]}"
+    assert (resp.header("content-type") ?? "") == "application/json"
+    assert Fail.BadRequest.status() == 400
+    assert Fail.Unauthorized.status() == 401
+    assert Fail.Forbidden.status() == 403
+    assert Fail.Conflict.status() == 409
+    assert Fail.PayloadTooLarge.status() == 413
+    assert Fail.UnsupportedMediaType.status() == 415
+    assert Fail.TooManyRequests.status() == 429
+    assert Fail.Internal.status() == 500
+    assert Fail.NotImplemented.status() == 501
+    assert Fail.BadGateway.status() == 502
+    assert Fail.ServiceUnavailable.status() == 503
+    assert Fail.GatewayTimeout.status() == 504
+}
+
+test "a validation failure names every field" {
+    let resp = Fail.Validation([
+        FieldError { field: "email", message: "required" },
+        FieldError { field: "age", message: "must be 18+" },
+    ]).to_resp()
+    assert resp.status == 422
+    assert resp.body == "{\"error\":\"validation\",\"fields\":[{\"field\":\"email\",\"message\":\"required\"},{\"field\":\"age\",\"message\":\"must be 18+\"}]}"
+}
+
+test "messages are escaped, so the body is always valid JSON" {
+    let resp = invalid("x", "say \"hi\"\n").to_resp()
+    assert resp.body.contains("say \\\"hi\\\"\\n")
+}
+
+test "recover passes a success through untouched" {
+    let resp = recover(.Ok(Resp.text(201, "made")))
+    assert resp.status == 201
+    assert resp.body == "made"
+}

@@ -1,0 +1,25 @@
+/// Trace spans for work a request fans out into.
+///
+/// Children share the trace id and extend the span id, so `1.2.1` reads as the first child of the
+/// second child of the request.
+namespace bl
+
+pub struct Span {
+    pub trace_id: str
+    pub id: str
+    pub parent: str = ""
+}
+
+/// The root span of a request that went through the `trace` layer.
+pub fn Req.span(req: Req) -> Span {
+    Span { trace_id: req.trace_id.clone(), id: req.span_id.clone() }
+}
+
+/// The `n`th child of this span, counting from 1.
+pub fn Span.child(span: Span, n: u64) -> Span {
+    Span { trace_id: span.trace_id.clone(), id: "${span.id}.${n}", parent: span.id.clone() }
+}
+
+pub fn Span.record(span: Span, name: str) needs { Log } {
+    Log.line("span trace=${span.trace_id} id=${span.id} parent=${span.parent} name=${name}")
+}
