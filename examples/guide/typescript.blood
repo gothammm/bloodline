@@ -1,19 +1,20 @@
 namespace guide.typescript
 
 // docs: tsgen
-priv fn tasks_client() -> str {
+priv fn tasks_client() -> str fails { bl.tsgen.Error } {
     bl.tsgen.client("Tasks", [
         bl.tsgen.Op { method: "GET", name: "list", path: "/tasks" },
         bl.tsgen.Op { method: "GET", name: "show", path: "/tasks/{id}" },
         bl.tsgen.Op { method: "POST", name: "create", path: "/tasks" },
+        bl.tsgen.Op { method: "POST", name: "finish", path: "/tasks/{id}/done" },
         bl.tsgen.Op { method: "DELETE", name: "remove", path: "/tasks/{id}" },
-    ])
+    ])?
 }
 // docs: end
 
 test "the client has a hook per operation" {
-    let out = tasks_client()
-    for hook in ["useListTasks()", "useShowTasks(id: number)", "useCreateTasks()", "useRemoveTasks(id: number)"] {
+    let out = tasks_client()?
+    for hook in ["useListTasks()", "useShowTasks(id: number)", "useCreateTasks()", "useFinishTasks(id: number)", "useRemoveTasks(id: number)"] {
         assert out.contains(hook)
     }
 }
