@@ -1,0 +1,104 @@
+namespace guide.api
+
+// docs: api-service
+@derive(std.Json)
+pub struct Task {
+    id: u64
+    title: str
+}
+
+@derive(std.Json)
+pub struct NewTask {
+    title: str
+}
+
+@derive(http.Api)
+pub service TasksApi {
+    @http.get(path: "/tasks")
+    fn list(limit: Option<u64>) -> Vec<Task>
+
+    @http.get(path: "/tasks/{id}")
+    fn show(id: u64) -> Task fails { http.Answered }
+
+    @http.post(path: "/tasks", status: 201)
+    fn create(input: NewTask) -> Task fails { http.Answered }
+}
+// docs: end
+
+// docs: api-live
+pub layer TasksLive: TasksApi {
+    fn list(limit: Option<u64>) -> Vec<Task> {
+        let tasks: Vec<Task> = [Task { id: 1, title: "ship it" }, Task { id: 2, title: "rest" }]
+        tasks.truncate(limit ?? 20)
+        tasks
+    }
+
+    fn show(id: u64) -> Task fails { http.Answered } {
+        if id != 1 {
+            fail bl.server.refuse(.NotFound)
+        }
+        Task { id, title: "ship it" }
+    }
+
+    fn create(input: NewTask) -> Task fails { http.Answered } {
+        if input.title == "" {
+            fail bl.server.refuse(bl.invalid("title", "required"))
+        }
+        Task { id: 3, title: input.title.clone() }
+    }
+}
+// docs: end
+
+// docs: api-app
+pub layer App: bl.Web needs { bl.server.Api, bl.Log } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.access_log(req) { req =>
+            bl.secure_headers(req) { req =>
+                bl.recover(try handle(req))
+            }
+        }
+    }
+}
+
+priv fn handle(req: bl.Req) -> bl.Resp needs { bl.server.Api } fails { bl.Fail } {
+    bl.limit_body(req, 64 * 1024)?
+    bl.server.Api.respond(req)?
+}
+// docs: end
+
+// docs: api-main
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict } {
+    provide { bl.Log.Stderr, TasksLive, TasksApi.App, bl.server.Api.Live, App } {
+        bl.server.serve(8080)?
+    }
+}
+// docs: end
+
+// docs: api-ts
+priv fn typescript_client() -> str fails { bl.tsgen.Error } {
+    bl.server.typescript("Tasks", TasksApi.contract())?
+}
+// docs: end
+
+// docs: api-test
+test "a missing title is a 422 that names the field" {
+    provide { bl.Log.Off, TasksLive, TasksApi.App, bl.server.Api.Live, App } {
+        let resp = bl.Web.respond(bl.Req.post("/tasks", "{\"title\":\"\"}"))
+        assert resp.status == 422
+        assert resp.body.contains("\"field\":\"title\"")
+    }
+}
+// docs: end
+
+test "the annotated samples behave as documented" {
+    provide { bl.Log.Off, TasksLive, TasksApi.App, bl.server.Api.Live, App } {
+        assert bl.Web.respond(bl.Req.get("/tasks?limit=1")).body == "[{\"id\":1,\"title\":\"ship it\"}]"
+        assert bl.Web.respond(bl.Req.get("/tasks/1")).status == 200
+        assert bl.Web.respond(bl.Req.get("/tasks/abc")).status == 404
+        assert bl.Web.respond(bl.Req.get("/tasks?limit=x")).status >= 400
+        assert bl.Web.respond(bl.Req.get("/tasks/9")).body == bl.Fail.NotFound.to_resp().body
+        assert bl.Web.respond(bl.Req.post("/tasks", "{\"title\":\"new\"}")).status == 201
+        assert (bl.Web.respond(bl.Req.get("/tasks/1")).header("x-frame-options") ?? "") == "DENY"
+    }
+    assert typescript_client()?.contains("useCreateTasks()")
+}

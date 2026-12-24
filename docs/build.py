@@ -20,7 +20,7 @@ ROOT = DOCS.parent
 SITE = DOCS / "site"
 
 NAV = [
-    ("Learn", ["start", "routing", "handlers", "layers"]),
+    ("Learn", ["start", "api", "routing", "handlers", "layers"]),
     ("Build", ["sessions", "files", "typescript", "testing"]),
     ("Run", ["operations", "limits", "upgrading"]),
     ("Example", ["tasks"]),

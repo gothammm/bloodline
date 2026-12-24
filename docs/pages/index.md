@@ -30,6 +30,8 @@ Every request passes through the layers you list, reaches your handler, and retu
 
 **[Layers](layers)** wrap the rest of the request. They always produce a response, so they nest without ceremony.
 
+Building a JSON API? [Annotate a service](api), and its routes, decoding and TypeScript client follow from one definition.
+
 ## Tests without a server
 
 Blood makes every effect a service that a test can replace. A Bloodline app is one function from request to response, so its tests need no sockets, no disk and no waiting.

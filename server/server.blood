@@ -16,7 +16,7 @@ pub layer Adapter: http.App needs { bl.Web, bl.Log } {
         let head = read_head(req)
         write_response(match (try std.text.from_utf8_slice(req.body_bytes())) {
             .Ok(body) => bl.Web.respond(bl.Req { body, ..head })
-            .Err(_) => refuse(head)
+            .Err(_) => refuse_body(head)
         })
     }
 }
@@ -44,7 +44,7 @@ priv fn pack(a: [u8; 4]) -> u32 {
 
 /// Answers a request whose body is not text. The application never sees it, so its log line and
 /// secure headers are added here.
-priv fn refuse(head: bl.Req) -> bl.Resp needs { bl.Log } {
+priv fn refuse_body(head: bl.Req) -> bl.Resp needs { bl.Log } {
     bl.access_log(bl.Req { trace_id: "untraced", ..head.clone() }) { req =>
         bl.secure_headers(req) { _ => bl.Fail.BadRequest.to_resp() }
     }
