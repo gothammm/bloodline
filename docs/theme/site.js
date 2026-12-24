@@ -1,5 +1,6 @@
 // Theme, menu, copy buttons and search. The pages read fine without any of it.
 const root = document.documentElement
+const site = new URL(".", document.currentScript.src) // the folder this script is served from
 try {
   const saved = localStorage.getItem("theme")
   if (saved) root.dataset.theme = saved
@@ -51,7 +52,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const input = $("search"), list = $("results")
   let index
-  const load = async () => (index ??= await (await fetch("/search.json")).json())
+  const load = async () => (index ??= await (await fetch(new URL("search.json", site))).json())
   const show = async () => {
     const words = input.value.toLowerCase().split(/\s+/).filter(Boolean)
     if (!words.length) { list.hidden = true; return }
@@ -66,7 +67,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const hits = all.map((e) => [score(e), e]).filter(([s]) => s > 0).sort((a, b) => b[0] - a[0]).slice(0, 8)
     list.replaceChildren(...hits.map(([, e]) => {
       const item = document.createElement("li"), a = document.createElement("a"), small = document.createElement("small")
-      a.href = "/" + e.u
+      a.href = new URL(e.u, site)
       a.textContent = e.p ? `${e.p}: ${e.t}` : e.t
       small.textContent = e.x.length > 90 ? e.x.slice(0, 90).replace(/\s\S*$/, "") + "…" : e.x
       a.append(small)

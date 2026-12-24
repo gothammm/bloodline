@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Build the documentation: docs/pages/*.md -> docs/site/. Standard library only.
 
+Pass a prefix when the site does not live at the root of its host: docs/build.py /bloodline
+
 A code fence that names a region is filled from tested code:
 
     ```blood hello
@@ -19,6 +21,8 @@ DOCS = Path(__file__).resolve().parent
 ROOT = DOCS.parent
 SITE = DOCS / "site"
 SAMPLES = ["guide", "api"]
+PREFIX = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else ""
+REPO = "https://github.com/gothammm/bloodline"
 
 NAV = [
     ("Learn", ["start", "api", "routing", "handlers", "layers"]),
@@ -206,6 +210,7 @@ def nav(current):
             here = ' aria-current="page"' if slug == current else ""
             items.append(f'<li><a href="/{slug}"{here}>{html.escape(name[0].upper() + name[1:])}</a></li>')
         out.append(f'<p>{group}</p><ul aria-label="{group}">{"".join(items)}</ul>')
+    out.append(f'<h2>Project</h2><ul><li><a href="{REPO}">Source on GitHub</a></li></ul>')
     return "".join(out)
 
 
@@ -260,6 +265,11 @@ def page(slug, title, lead, body, toc):
 """
 
 
+def at_prefix(text):
+    """Root-relative links, moved under the prefix. Code samples escape their quotes, so none match."""
+    return re.sub(r'\b(href|src)="/', rf'\1="{PREFIX}/', text)
+
+
 def main():
     shutil.rmtree(SITE, ignore_errors=True)
     SITE.mkdir()
@@ -271,7 +281,7 @@ def main():
             title, lead, source = load(slug)
         body, toc = render(source)
         anchors[slug] = {a for a, _ in toc}
-        (SITE / f"{slug}.html").write_text(page(slug, title, lead, body, toc))
+        (SITE / f"{slug}.html").write_text(at_prefix(page(slug, title, lead, body, toc)))
         if slug in ORDER:
             index.append({"t": title, "u": slug, "x": lead})
             for part in re.split(r"^## ", re.sub(r"```.*?```", "", source, flags=re.S), flags=re.M)[1:]:

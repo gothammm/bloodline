@@ -33,7 +33,9 @@ test "greets by name" {
 }
 ```
 
-This is [examples/guide/hello.blood](examples/guide/hello.blood), which the test run compiles and tests. To write your own app, follow [Getting started](docs/pages/start.md).
+This is [examples/guide/hello.blood](examples/guide/hello.blood), which the test run compiles and tests. To write your own app, follow [Getting started](https://gothammm.github.io/bloodline/start).
+
+Read the documentation at **https://gothammm.github.io/bloodline/**.
 
 ## Status
 

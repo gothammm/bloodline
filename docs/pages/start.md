@@ -25,7 +25,14 @@ export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
 
 ## Set up the project
 
-Make a folder with a checkout of Bloodline and a `hello` folder in it. You will write the three `.blood` files outside `bloodline`:
+Make a folder for the project, with a copy of Bloodline and a `hello` folder in it:
+
+```sh
+mkdir -p work/hello && cd work
+git clone https://github.com/gothammm/bloodline
+```
+
+You will write the three `.blood` files outside `bloodline`:
 
 ```text
 work/
