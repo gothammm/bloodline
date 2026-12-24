@@ -92,7 +92,14 @@ test "a known path with the wrong method is a 405 that lists the right ones" {
         .Err(failure) => failure.to_resp()
     }
     assert resp.status == 405
-    assert (resp.header("allow") ?? "") == "GET, DELETE"
+    assert (resp.header("allow") ?? "") == "GET, DELETE, HEAD"
+}
+
+test "a literal segment matches its percent-encoded form" {
+    let router = Router.new<TestRoute>().get("/café", TestRoute.Home).get("/{name}", TestRoute.Show)
+    assert finds(router, "/caf%C3%A9", .Home)
+    assert finds(router, "/café", .Home)
+    assert finds(router, "/caf%C3%A8", .Show)
 }
 
 test "HEAD uses the GET route" {

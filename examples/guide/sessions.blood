@@ -34,7 +34,7 @@ priv fn password_matches(login: Login) -> bool {
 }
 
 test "log in, then log out" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, bl.Sessions.File } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, bl.Sessions.File } {
         let refused = bl.recover(try log_in(bl.Req.post("/login", "{\"user\":\"ada\",\"password\":\"guess\"}")))
         assert refused.status == 401
         assert refused.header("set-cookie").is_none()

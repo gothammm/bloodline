@@ -44,6 +44,7 @@ test "a matching etag is a 304 with no body" {
         let again = fetch("index.html", "if-none-match", "\"old\", ${etag}")
         assert again.status == 304
         assert again.body == ""
+        assert (again.header("content-type") ?? "") == "text/html; charset=utf-8"
         assert fetch("app.js", "if-none-match", etag).status == 200
     }
 }
@@ -87,5 +88,34 @@ test "a range through the middle of a character gets the whole file" {
         let resp = fetch("accent.txt", "range", "bytes=0-1")
         assert resp.status == 200
         assert resp.body == "aéb"
+    }
+}
+
+test "a range for an older version gets the whole file" {
+    provide { std.sys.MemFs } {
+        seed_assets()?
+        let etag = fetch("digits.txt").header("etag") ?? ""
+        let resume = Req.get("/").with_header("range", "bytes=5-")
+        let stale = serve_file("assets", "digits.txt", resume.clone().with_header("if-range", "\"old\""))?
+        assert stale.status == 200
+        assert stale.body == "0123456789"
+        let current = serve_file("assets", "digits.txt", resume.clone().with_header("if-range", etag))?
+        assert current.status == 206
+        assert current.body == "56789"
+    }
+}
+
+test "a range on HEAD is ignored" {
+    provide { std.sys.MemFs } {
+        seed_assets()?
+        let req = Req.new("HEAD", "/").with_header("range", "bytes=0-3")
+        assert serve_file("assets", "digits.txt", req)?.status == 200
+    }
+}
+
+// Only a real file system limits the length of a name, so this one test uses the host's.
+test "a name too long for the file system is a 404" {
+    provide { std.sys.Host } {
+        assert recover(try serve_file("core", std.text.repeat("a", 300), Req.get("/"))).status == 404
     }
 }

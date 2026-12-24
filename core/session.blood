@@ -1,7 +1,10 @@
 /// Login sessions: an unguessable id in a cookie, and the data in a store you can swap.
 namespace bl
 
-const SESSION_COOKIE: str = "bl_session"
+const SESSION_COOKIE: str = "__Host-bl_session"
+
+/// How long `Sessions.File` keeps a session after it was created or last saved.
+const SESSION_DAYS: i64 = 14
 
 pub struct Session {
     pub id: str
@@ -17,8 +20,9 @@ pub service Sessions {
     fn destroy(id: str) fails { Fail }
 }
 
-/// One file per session, under `sessions/`.
-pub layer Sessions.File: Sessions needs { std.sys.Fs, std.sys.Random } {
+/// One file per session, under `sessions/`. A session ends 14 days after it was created or last
+/// saved. The file of an ended session is deleted when its cookie is next used.
+pub layer Sessions.File: Sessions needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
     fn create(data: str) -> Session fails { Fail } {
         let id = random_hex(16) catch {
             _ => fail .Internal
@@ -32,8 +36,16 @@ pub layer Sessions.File: Sessions needs { std.sys.Fs, std.sys.Random } {
         if !is_session_id(id) {
             return .None
         }
-        let data = std.sys.Fs.read_text("sessions/${id}") ?? return .None
-        .Some(Session { id: id.clone(), data })
+        let path = session_path(id)
+        let text = std.sys.Fs.read_text(path) ?? return .None
+        let file = std.text.split_once(text, "\n") ?? return .None
+        let saved_ns = std.num.parse_i64(file.before) ?? return .None
+        if is_expired(std.time.Timestamp { ns: saved_ns }) {
+            // The session is over even if this fails; the next use of its cookie tries again.
+            std.sys.Fs.remove(path) ?? ()
+            return .None
+        }
+        .Some(Session { id: id.clone(), data: file.after.clone() })
     }
 
     fn save(session: Session) fails { Fail } {
@@ -41,7 +53,7 @@ pub layer Sessions.File: Sessions needs { std.sys.Fs, std.sys.Random } {
     }
 
     fn destroy(id: str) fails { Fail } {
-        let path = "sessions/${id}"
+        let path = session_path(id)
         if !is_session_id(id) || !(std.sys.Fs.exists(path) ?? false) {
             return
         }
@@ -75,7 +87,17 @@ pub fn Resp.without_session(move resp: Resp) -> Resp {
 /// The token a page must send back in `x-csrf-token`. It is derived from the secret session id
 /// and does not reveal it.
 pub fn csrf_token(session: Session) -> str {
-    let tag = std.crypto.hmac_sha256(session.id, "bloodline-csrf")
+    derived_hex(session.id, "bloodline-csrf")
+}
+
+/// Files are named by a hash of the id, so a directory listing reveals no usable cookie.
+priv fn session_path(id: str) -> str {
+    "sessions/${derived_hex(id, "bloodline-file")}"
+}
+
+/// An HMAC keyed by the secret id. It does not reveal the id, and each purpose gets its own value.
+priv fn derived_hex(id: str, purpose: str) -> str {
+    let tag = std.crypto.hmac_sha256(id, purpose)
     let bytes: Vec<u8> = []
     for b in tag {
         bytes.push(b)
@@ -83,19 +105,26 @@ pub fn csrf_token(session: Session) -> str {
     std.text.to_hex(bytes)
 }
 
-priv fn write_session(session: Session) needs { std.sys.Fs } fails { Fail } {
+/// Takes wall-clock time, which still means the same after a restart or a reboot.
+priv fn is_expired(saved: std.time.Timestamp) -> bool needs { std.sys.Clock } {
+    let age = std.time.between(saved, std.sys.Clock.wall())
+    age.ns >= std.time.seconds(SESSION_DAYS * 24 * 60 * 60).ns
+}
+
+/// The first line is when the session was saved, in nanoseconds since 1970. The rest is its data.
+priv fn write_session(session: Session) needs { std.sys.Fs, std.sys.Clock } fails { Fail } {
     if !is_session_id(session.id) {
         fail .Internal
     }
     try {
         std.sys.Fs.make_dir_all("sessions")?
-        std.sys.Fs.write_atomic("sessions/${session.id}", session.data)?
+        std.sys.Fs.write_atomic(session_path(session.id), "${std.sys.Clock.wall().ns}\n${session.data}")?
     } catch {
         _ => fail .Internal
     }
 }
 
-/// Exactly the shape `create` produces. Ids become file names, so nothing else may reach the disk.
+/// Exactly the shape `create` produces. Nothing else may reach the disk.
 priv fn is_session_id(id: str) -> bool {
     if id.len() != 32 {
         return false

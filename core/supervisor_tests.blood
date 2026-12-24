@@ -49,3 +49,23 @@ test "waits double, stay under the cap and never overflow" {
     assert backoff(policy, 5) == 1_000
     assert backoff(policy, 1_000_000) == 1_000
 }
+
+test "waits that make no sense are clamped" {
+    for ms in [-1i64, std.i64.MIN] {
+        assert backoff(RestartPolicy { backoff_ms: ms }, 1) == 0
+        assert backoff(RestartPolicy { backoff_ms: ms }, 100) == 0
+        assert backoff(RestartPolicy { max_backoff_ms: ms }, 100) == 0
+    }
+    let endless = RestartPolicy { backoff_ms: std.i64.MAX, max_backoff_ms: std.i64.MAX }
+    assert backoff(endless, 1) == LONGEST_WAIT_MS
+    assert backoff(endless, 100) == LONGEST_WAIT_MS
+}
+
+test "the supervisor waits between runs" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock } {
+        let started = std.sys.Clock.now()
+        let job = TestJob { fail_on: [1, 2, 3] }
+        assert supervise(mut job, .Transient, RestartPolicy { backoff_ms: 100 }) { mut j => run_job(mut j) }? == .Finished(4)
+        assert std.sys.Clock.now() - started == 700_000_000
+    }
+}

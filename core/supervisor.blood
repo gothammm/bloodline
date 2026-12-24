@@ -19,7 +19,9 @@ pub enum Restart {
 pub struct RestartPolicy {
     /// Failures in a row to tolerate before giving up.
     pub max_restarts: u64 = 5
+    /// The wait after a first failure. Below zero counts as zero.
     pub backoff_ms: i64 = 100
+    /// The longest wait. Anything over a day counts as a day.
     pub max_backoff_ms: i64 = 30_000
     /// Stop after this many runs. `0` means no limit; tests of permanent jobs set it.
     pub max_runs: u64 = 0
@@ -56,14 +58,18 @@ pub fn supervise<T>(mut job: T, restart: Restart, policy: RestartPolicy, run: (m
     }
 }
 
+/// One day. `std.time.millis` counts nanoseconds in an `i64`, so an unbounded wait would overflow.
+const LONGEST_WAIT_MS: i64 = 86_400_000
+
 /// The wait before the next run, in milliseconds.
 priv fn backoff(policy: RestartPolicy, failures: u64) -> i64 {
-    let delay = policy.backoff_ms
+    let cap = std.num.clamp(policy.max_backoff_ms, 0, LONGEST_WAIT_MS)
+    let delay = std.num.clamp(policy.backoff_ms, 0, cap)
     for _ in 1..std.num.max(failures, 1) {
-        if delay >= policy.max_backoff_ms / 2 {
-            return policy.max_backoff_ms
+        if delay > cap / 2 {
+            return cap
         }
         delay *= 2
     }
-    std.num.min(delay, policy.max_backoff_ms)
+    delay
 }
