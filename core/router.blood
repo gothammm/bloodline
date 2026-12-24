@@ -13,6 +13,7 @@
 ///   - reading left to right, a literal segment beats a `{param}` at the same position
 ///   - between routes of the same shape, the first one added wins
 ///   - a parameter never matches an empty segment, and a trailing slash is a different path
+///   - a literal also matches its percent-encoded form, so `/café` is found at `/caf%C3%A9`
 ///   - HEAD uses the GET route when there is no HEAD route
 ///   - a known path with the wrong method is a 405 that lists the right ones
 namespace bl
@@ -103,6 +104,9 @@ priv fn allowed_methods<E>(router: Router<E>, path: Vec<str>) -> str {
             methods.push(router.entries[i].method.clone())
         }
     }
+    if methods.contains("GET") && !methods.contains("HEAD") {
+        methods.push("HEAD")
+    }
     std.text.join(methods, ", ")
 }
 
@@ -124,7 +128,7 @@ priv fn fits(segments: Vec<Segment>, path: Vec<str>) -> bool {
     }
     for i in 0..segments.len() {
         let ok = match segments[i] {
-            .Literal(text) => path[i] == text
+            .Literal(text) => path[i] == text || percent_decoded(path[i]) == text
             .Param(_) => path[i] != ""
         }
         if !ok {
@@ -151,10 +155,14 @@ priv fn capture(segments: Vec<Segment>, path: Vec<str>) -> Vec<(str, str)> {
     let params: Vec<(str, str)> = []
     for i in 0..segments.len() {
         if segments[i] is .Param(name) {
-            let value: str = ""
-            std.enc.push_percent_decode_lossy(mut value, path[i])
-            params.push((name.clone(), value))
+            params.push((name.clone(), percent_decoded(path[i])))
         }
     }
     params
+}
+
+priv fn percent_decoded(segment: str) -> str {
+    let out: str = ""
+    std.enc.push_percent_decode_lossy(mut out, segment)
+    out
 }

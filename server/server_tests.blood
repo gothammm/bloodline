@@ -12,7 +12,7 @@ priv layer EchoWeb: bl.Web {
 }
 
 test "a request reaches the app with its method, path, query, headers and body" {
-    provide { EchoWeb, Adapter } {
+    provide { bl.Log.Off, EchoWeb, Adapter } {
         let res = http.call(http.Method.Post, "/tasks/1?q=a%20b", "X-User: ada\r\n", "hello")
         assert res.status == 201
         assert std.text.from_utf8_slice(res.body.as_bytes())? == "POST /tasks/1 q=a b user=ada body=hello"
@@ -23,9 +23,41 @@ test "a request reaches the app with its method, path, query, headers and body" 
 }
 
 test "a response header cannot smuggle in another header" {
-    provide { EchoWeb, Adapter } {
+    provide { bl.Log.Off, EchoWeb, Adapter } {
         let res = http.call(http.Method.Get, "/?inject=x%0D%0Aevil:%201")
         assert !res.headers.contains("\r\nevil:")
+    }
+}
+
+test "headers that are not UTF-8 still reach the app" {
+    provide { bl.Log.Off, EchoWeb, Adapter } {
+        let raw = b"GET /x HTTP/1.1\r\nHost: a\r\nX-Name: caf\xe9\r\nX-User: ada\r\n\r\n"
+        let res = http.call_raw(raw, http.Config {})
+        assert res.status == 201
+        assert res.body_text()? == "GET /x q= user=ada body="
+    }
+}
+
+test "a body that is not text is a logged 400 with secure headers" {
+    provide { std.sys.MemFs, bl.Log.File, EchoWeb, Adapter } {
+        let res = http.call_req(http.TestReq.post("/tasks").body_bytes(b"\xff\xfe"))
+        assert res.status == 400
+        assert res.body_text()?.contains("bad_request")
+        assert res.has_header("x-content-type-options")
+        assert std.sys.Fs.read_text("bloodline.log")? == "POST /tasks -> 400 trace=untraced\n"
+    }
+}
+
+priv layer EmptyWeb: bl.Web {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.Resp.empty(if req.path == "/cached" { 304 } else { 204 })
+    }
+}
+
+test "an empty response claims no content type" {
+    provide { bl.Log.Off, EmptyWeb, Adapter } {
+        assert http.call(http.Method.Get, "/cached").content_type == ""
+        assert http.call(http.Method.Get, "/gone").content_type == ""
     }
 }
 

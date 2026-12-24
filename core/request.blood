@@ -74,9 +74,13 @@ pub fn Req.param(req: Req, name: str) -> Option<str> {
     .None
 }
 
-/// A path parameter as a whole number. Anything else is a 422 that names the parameter.
+/// A path parameter as a whole number, digits only. Anything else is a 422 that names the parameter.
 pub fn Req.param_u64(req: Req, name: str) -> u64 fails { Fail } {
     let text = req.param(name) ?? ""
+    // `parse_u64` takes a leading `+`, which would give one resource two addresses.
+    if text.starts_with("+") {
+        fail invalid(name, "must be a whole number")
+    }
     std.num.parse_u64(text) ?? fail invalid(name, "must be a whole number")
 }
 

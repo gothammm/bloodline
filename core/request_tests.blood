@@ -45,6 +45,13 @@ test "a numeric parameter that is not a number is a 422 naming it" {
     assert resp.body.contains("\"field\":\"id\"")
 }
 
+test "a numeric parameter takes digits only" {
+    for id in ["+1", "-1", "1_0", " 1", ""] {
+        let req = Req { params: [("id", id.clone())], ..Req.get("/tasks/x") }
+        assert (try req.param_u64("id")).is_err()
+    }
+}
+
 test "a JSON body decodes into a type" {
     let body = Req.post("/tasks", "{\"title\":\"ship it\"}").json<TestTitle>()?
     assert body.title == "ship it"

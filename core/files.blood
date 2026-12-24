@@ -13,10 +13,12 @@ pub fn serve_file(root: str, path: str, req: Req) -> Resp needs { std.sys.Fs } f
     let body = read_asset(std.path.join(root, name))?
     let etag = etag_of(body)
     if matches_etag(req.header("if-none-match") ?? "", etag) {
-        return Resp.empty(304).with_header("etag", etag)
+        // `http` labels a response without a type as plain text, and a cache may copy that label
+        // onto the file it already holds. Repeating the real type keeps its copy correct.
+        return Resp.empty(304).with_header("content-type", content_type(name)).with_header("etag", etag)
     }
     let size = body.len()
-    let resp = match parse_range(req.header("range") ?? "", size)? {
+    let resp = match parse_range(range_header(req, etag), size)? {
         .Some(range) if is_text_range(body, range) => {
             let (start, end) = range
             Resp { status: 206, body: body[start..end].clone() }
@@ -52,7 +54,8 @@ pub fn etag_of(body: str) -> str {
     "\"${std.text.to_hex(head)}\""
 }
 
-/// Rejects anything that could leave `root`, and hidden files such as `.env`.
+/// Rejects paths that name something outside `root`, and hidden files such as `.env`. Symbolic
+/// links are followed, so a link inside `root` can still lead out of it.
 priv fn is_safe_path(path: str) -> bool {
     if path.starts_with("/") || path.contains("\\") || path.contains("\0") {
         return false
@@ -70,9 +73,20 @@ priv fn read_asset(path: str) -> str needs { std.sys.Fs } fails { Fail } {
         std.Malformed { .. } => fail .UnsupportedMediaType
         std.sys.IoError { kind, .. } => match kind {
             .NotFound | .IsDir | .NotDir => fail .NotFound
+            .Other { code } if code == std.os.ENAMETOOLONG => fail .NotFound
             _ => fail .Internal
         }
     }
+}
+
+/// The `Range` header when it applies: only on GET, and only if `If-Range` is absent or names this
+/// version. Ignoring it means sending the whole file, which is always a correct answer.
+priv fn range_header(req: Req, etag: str) -> str {
+    let unchanged = (req.header("if-range") ?? etag) == etag
+    if req.method != "GET" || !unchanged {
+        return ""
+    }
+    req.header("range") ?? ""
 }
 
 priv fn matches_etag(header: str, etag: str) -> bool {

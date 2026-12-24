@@ -9,14 +9,15 @@ namespace bl.server
 
 /// Hands every request to `bl.Web`. Routing happens in your application, so no routes are
 /// registered here; `http` calls `handle` for every request either way.
-pub layer Adapter: http.App needs { bl.Web } {
+pub layer Adapter: http.App needs { bl.Web, bl.Log } {
     fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
 
     fn handle(mut req: http.Request) -> http.Response {
-        match (try read_request(req)) {
-            .Ok(incoming) => write_response(bl.Web.respond(incoming))
-            .Err(_) => write_response(bl.Fail.BadRequest.to_resp())
-        }
+        let head = read_head(req)
+        write_response(match (try std.text.from_utf8_slice(req.body_bytes())) {
+            .Ok(body) => bl.Web.respond(bl.Req { body, ..head })
+            .Err(_) => refuse(head)
+        })
     }
 }
 
@@ -41,18 +42,24 @@ priv fn pack(a: [u8; 4]) -> u32 {
     (a[0].to_u32() << 24) | (a[1].to_u32() << 16) | (a[2].to_u32() << 8) | a[3].to_u32()
 }
 
-priv fn read_request(req: http.Request) -> bl.Req fails { std.Malformed } {
-    let path = std.text.from_utf8_slice(req.path())?
-    let raw_query = std.text.from_utf8_slice(req.query())?
-    let body = std.text.from_utf8_slice(req.body_bytes())?
+/// Answers a request whose body is not text. The application never sees it, so its log line and
+/// secure headers are added here.
+priv fn refuse(head: bl.Req) -> bl.Resp needs { bl.Log } {
+    bl.access_log(bl.Req { trace_id: "untraced", ..head.clone() }) { req =>
+        bl.secure_headers(req) { _ => bl.Fail.BadRequest.to_resp() }
+    }
+}
+
+/// Everything but the body. HTTP allows header bytes that are not UTF-8, so those are replaced
+/// with U+FFFD instead of costing the client its request.
+priv fn read_head(req: http.Request) -> bl.Req {
     let block = req.head.headers
     let start = block.off.to_u64()
-    let lines = std.text.from_utf8_slice(req.rx.view_of()[start..start + block.len.to_u64()])?
+    let lines = std.text.from_utf8_lossy(req.rx.view_of()[start..start + block.len.to_u64()])
     bl.Req {
         method: method_name(req.method()).clone()
-        path
-        raw_query
-        body
+        path: std.text.from_utf8_lossy(req.path())
+        raw_query: std.text.from_utf8_lossy(req.query())
         headers: parse_headers(lines)
     }
 }
@@ -85,8 +92,15 @@ priv fn method_name(method: http.Method) -> str {
 
 /// `http` drops header names and values that could split the response, so a handler cannot
 /// inject a header by echoing user input.
+///
+/// An empty body is given no content type here, but `http` 0.0.19 still writes `text/plain` on the
+/// wire when a response names none.
 priv fn write_response(resp: bl.Resp) -> http.Response {
-    let out = http.Response.text(resp.status, resp.body.clone())
+    let out = if resp.body == "" {
+        http.Response.empty(resp.status)
+    } else {
+        http.Response.text(resp.status, resp.body.clone())
+    }
     for pair in resp.headers {
         out = if std.text.lower(pair.0) == "content-type" {
             out.with_content_type(pair.1)
