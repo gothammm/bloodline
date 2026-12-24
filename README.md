@@ -1,5 +1,11 @@
 # Bloodline
 
+[![Checks](https://github.com/gothammm/bloodline/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/gothammm/bloodline/actions/workflows/check.yml)
+[![Tests](https://img.shields.io/endpoint?url=https://gothammm.github.io/bloodline/tests.json)](https://github.com/gothammm/bloodline/actions/workflows/check.yml)
+[![Docs](https://github.com/gothammm/bloodline/actions/workflows/docs.yml/badge.svg?branch=main)](https://gothammm.github.io/bloodline/)
+[![Blood 0.0.19](https://img.shields.io/badge/Blood-0.0.19-b81937)](https://github.com/anomalyco/blood)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 A small web framework for [Blood](https://github.com/anomalyco/blood). A handler takes a request and returns a response, or fails. Layers wrap handlers to add sessions, logging and security headers. Tests call the app directly, without a server.
 
 ```rust
@@ -37,6 +43,23 @@ This is [examples/guide/hello.blood](examples/guide/hello.blood), which the test
 
 Read the documentation at **https://gothammm.github.io/bloodline/**.
 
+## Examples
+
+| Example | What it shows | Explained in |
+|---|---|---|
+| [Hello](examples/guide/hello.blood) | the smallest app, with its test | [Getting started](https://gothammm.github.io/bloodline/start) |
+| [JSON API](examples/api/api.blood) | annotated endpoints, typed errors, a TypeScript client | [JSON APIs](https://gothammm.github.io/bloodline/api) |
+| [Tasks](examples/tasks) | SQLite, sessions, CSRF protection and tests for the whole app | [Example: a tasks app](https://gothammm.github.io/bloodline/tasks) |
+| [Docs server](docs/serve.blood) | static files and a custom 404 page | [Static files](https://gothammm.github.io/bloodline/files) |
+
+Smaller samples for [routing](examples/guide/routing.blood), [handlers](examples/guide/handlers.blood), [layers and guards](examples/guide/layers.blood), [sessions](examples/guide/sessions.blood) and [logging, health checks and supervision](examples/guide/operations.blood) are in [examples/guide](examples/guide).
+
+Run one from the top of the repository, after the [setup below](#work-on-bloodline):
+
+```sh
+blood run hello.main    # or api.main, or tasks.main
+```
+
 ## Status
 
 Blood is pre-alpha, and so is Bloodline. Both change without a compatibility promise, and Blood's cryptography has not been audited. Do not use Bloodline in production. It is tested on Blood 0.0.19 only, on macOS with Apple silicon. [Limits](docs/pages/limits.md) lists what is missing.
@@ -49,12 +72,6 @@ Install Blood 0.0.19 as described in [Getting started](docs/pages/start.md), inc
 blood pkg fetch        # once, to download the locked packages
 blood test             # run the tests
 sh scripts/check.sh    # run everything CI runs
-```
-
-Run the example app, a task list with SQLite and sessions, on port 8080. [Its page](docs/pages/tasks.md) has requests to try:
-
-```sh
-blood run tasks.main
 ```
 
 Build the documentation and serve it at `http://127.0.0.1:8090`. This needs Python 3:

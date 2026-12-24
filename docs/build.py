@@ -270,6 +270,12 @@ def at_prefix(text):
     return re.sub(r'\b(href|src)="/', rf'\1="{PREFIX}/', text)
 
 
+def count_tests():
+    sources = [p for d in ["core", "server", "examples", "docs"] for p in (ROOT / d).rglob("*.blood")
+               if p.is_file() and ".blood" not in p.parts]  # `.blood` folders are the compiler's cache
+    return sum(len(re.findall(r'^test "', p.read_text(), flags=re.M)) for p in sources)
+
+
 def main():
     shutil.rmtree(SITE, ignore_errors=True)
     SITE.mkdir()
@@ -293,6 +299,9 @@ def main():
         if isinstance(entry["x"], list):
             entry["x"] = " ".join(" ".join(entry["x"]).split())
     (SITE / "search.json").write_text(json.dumps(index))
+    # Read by the badge in README.md, through shields.io.
+    badge = {"schemaVersion": 1, "label": "tests", "message": str(count_tests()), "color": "blue"}
+    (SITE / "tests.json").write_text(json.dumps(badge))
     for name in ["style.css", "site.js", "icon.svg"]:
         shutil.copy(DOCS / "theme" / name, SITE / name)
 
