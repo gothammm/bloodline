@@ -75,10 +75,10 @@ blood test             # run the tests
 sh scripts/check.sh    # run the checks CI runs
 ```
 
-CI also measures which lines the tests run, with [Bloodwork](https://github.com/gothammm/bloodwork), and fails below 90%. To see the missed lines, download `bloodwork.py` from there and run:
+CI also measures which lines the tests run, with [Bloodwork](https://github.com/gothammm/bloodwork), and fails below 90%. To see the missed lines, build it as its README shows and run:
 
 ```sh
-python3 bloodwork.py core server --exclude core/bench.blood
+bloodwork core server --exclude core/bench.blood
 ```
 
 Build the documentation and serve it at `http://127.0.0.1:8090`. This needs Python 3:
