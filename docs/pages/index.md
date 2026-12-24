@@ -1,14 +1,14 @@
 title: Bloodline
-lead: A small web framework for Blood. Handlers return a response or fail. Layers wrap them. Nothing is hidden.
+lead: A small web framework for the Blood language. Handlers return a response or fail. Layers wrap them.
 
 ```blood hello
 ```
 
-Run it, then open `http://127.0.0.1:8080/?name=Ada`. [Getting started](start) takes you there step by step.
+This is a whole app. It answers `http://127.0.0.1:8080/?name=Ada` with `Hello, Ada!`. [Getting started](start) shows how to set it up and run it.
 
 ## One request, there and back
 
-Every request passes through the layers you list, reaches your handler, and returns the same way. The order is the nesting in your code, so you can read it in one place.
+A request passes through the layers you list and reaches your handler, and the response returns the same way. The order is the nesting in your code. This is the order in the [full stack](layers#a-full-stack):
 
 <figure class="flow">
 <div class="flow-head"><span>Request</span><span>Response</span></div>
@@ -28,11 +28,11 @@ Every request passes through the layers you list, reaches your handler, and retu
 
 **[Guards](layers#guards)** are plain calls at the top of a route: `bl.require_csrf(req)?`. A protected route reads as a list of its requirements.
 
-**[Layers](layers)** wrap the rest of the request. They always produce a response, so they nest without ceremony.
+**[Layers](layers)** wrap the rest of the request. They always produce a response, so any layer can go around any other.
 
 ## Tests without a server
 
-Blood makes every effect a service that a test can replace. A Bloodline app is one function from request to response, so its tests need no sockets, no disk and no waiting.
+In Blood, the disk, the clock and the network are services that a test can replace. A Bloodline app is one function from request to response, so its tests need no sockets, no disk and no waiting.
 
 ```blood hello-test
 ```

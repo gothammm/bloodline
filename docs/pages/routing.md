@@ -6,7 +6,9 @@ lead: Routes are values of your own enum, so the compiler tells you when one has
 ```blood router
 ```
 
-`get`, `post`, `put`, `patch` and `delete` cover the common methods. `add` takes any other method by name.
+`get`, `post`, `put`, `patch` and `delete` cover the common methods. `add` takes any method by name, as in `add("OPTIONS", "/tasks", .TaskOptions)`.
+
+A `{name}` stands for one whole segment of the path. No pattern matches several segments, so serve a folder of files from the path itself, as in [Static files](files).
 
 ## Resolve a request
 
@@ -23,6 +25,7 @@ lead: Routes are values of your own enum, so the compiler tells you when one has
 | The first of two identical shapes wins | |
 | A parameter never matches an empty segment | `/tasks//replies` is not `/tasks/{id}/replies` |
 | A trailing slash is a different path | `/tasks/` is not `/tasks` |
+| A literal also matches its percent-encoded form | `/t%61sks` is `/tasks` |
 | `HEAD` uses the `GET` route if it has none of its own | |
 
 Registration order only matters between identical shapes.
@@ -32,7 +35,7 @@ Registration order only matters between identical shapes.
 `resolve` fails for you, and `recover` turns the failure into a response:
 
 - an unknown path is a **404**
-- a known path with the wrong method is a **405**, with an `Allow` header listing the right ones
+- a known path with the wrong method is a **405**, with an `Allow` header listing the right ones. It lists `HEAD` wherever there is a `GET`
 
 ## Parameters
 
@@ -46,3 +49,5 @@ Parameters are decoded after the path is split, so `name` is `a/b` here and an e
 |---|---|
 | `req.param("name")` | `Option<str>` |
 | `req.param_u64("id")?` | `u64`, or a 422 that names the parameter |
+
+`param_u64` accepts digits only. `-1`, `+1`, `1.5` and a number too large for a `u64` are all a 422.

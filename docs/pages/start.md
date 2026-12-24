@@ -3,47 +3,63 @@ lead: Install Blood, write a one-file app, run it and test it.
 
 ## Install Blood
 
-Bloodline is built and tested on Blood 0.0.19. Follow the install steps in the [Blood repository](https://github.com/anomalyco/blood), then check the version:
+You need a Mac with Apple silicon, macOS 15 or later, and the Xcode Command Line Tools. Blood also runs on Linux, but Bloodline has not been tested there.
+
+Bloodline is built and tested on Blood 0.0.19. Install that version with the script from the [Blood repository](https://github.com/anomalyco/blood). It checks the download against its published checksum:
 
 ```sh
+curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+sh install.sh --version 0.0.19
 export PATH="$HOME/.blood/bin:$PATH"
 blood --version
 ```
 
-> On macOS 27, Blood 0.0.19 cannot read the newest SDK. Point it at an older one: `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`
+The last line prints a version that starts with `blood 0.0.19`. Add the `export` line to your shell profile to keep it.
+
+> On macOS 27, Blood 0.0.19 cannot read the newest SDK, and a build stops with `ld: tapi error: malformed file`. List the SDKs you have with `ls /Library/Developer/CommandLineTools/SDKs` and point Blood at one for macOS 26: `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`
 
 ## Set up the project
 
-Put your app next to a checkout of Bloodline:
+Make a folder with a checkout of Bloodline and a `hello` folder in it. You will write the three `.blood` files outside `bloodline`:
 
 ```text
 work/
+├── workspace.blood
 ├── bloodline/
 └── hello/
     ├── package.blood
     └── hello.blood
 ```
 
-The manifest names the two Bloodline packages. The capabilities and grants are what Blood's HTTP stack needs: a clock, sockets, and the files that hold TLS root certificates.
+The workspace lets your app use the two Bloodline packages from the folder next to it. Its grants allow the packages behind Blood's HTTP server to use the clock, files and sockets. Blood refuses to build without them:
 
-```text package.blood
+```text work/workspace.blood
+Workspace {
+    members: ["bloodline/core", "bloodline/server", "hello"]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+```
+
+The manifest names your app, the function that starts it, and what it depends on. `caps` lists what the server package may use:
+
+```text work/hello/package.blood
 Package {
     name: "hello"
     entry: "hello.main"
     deps: [
-        Dep { name: "bloodline", source: .Path { path: "../bloodline/core" } }
-        Dep { name: "bloodline_server", source: .Path { path: "../bloodline/server" }, caps: [.Clock, .Fs, .Net, .Scheduler, .Random, .Process] }
-    ]
-    grants: [
-        Grant { via: ["bloodline_server", "http"], caps: [.Clock, .Fs, .Net, .Scheduler, .Random, .Process] }
-        Grant { via: ["bloodline_server", "http", "schedule"], caps: [.Clock] }
-        Grant { via: ["bloodline_server", "http", "tls"], caps: [.Fs] }
-        Grant { via: ["bloodline_server", "http", "tls.io"], caps: [.Fs, .Net] }
+        Dep { name: "bloodline" }
+        Dep { name: "bloodline_server", caps: [.Clock, .Fs, .Net, .Scheduler, .Random, .Process] }
     ]
 }
 ```
 
 ## Write the app
+
+Put this in `work/hello/hello.blood`:
 
 ```blood hello
 ```
@@ -53,13 +69,26 @@ Reading from the top:
 - `App` is a layer for `bl.Web`, the one service an application implements.
 - `access_log` writes a line for each request. `recover` turns a failure into a response.
 - `handle` does the work. It returns a `Resp`, or fails with a `bl.Fail`.
-- `main` provides the real world and starts the server.
+- `main` provides the log and the app, and starts the server. `std.sys.Host` stands for the real disk, clock and network.
 
 ## Run it
+
+From `work/hello`, download the packages Bloodline needs and start the app:
 
 ```sh
 blood pkg lock
 blood run
+```
+
+The first build takes the longest. When the app is ready it prints:
+
+```text
+listening on http://127.0.0.1:8080
+```
+
+Ask it for a greeting from a second terminal:
+
+```sh
 curl 'http://127.0.0.1:8080/?name=Ada'
 ```
 
@@ -71,14 +100,20 @@ Press Ctrl-C to stop. The server finishes the requests it is working on first.
 
 ## Test it
 
-Tests live beside the code. This one swaps the log for a silent one and calls the app directly:
+Tests can live beside the code. Add this one to the end of `hello.blood`. It swaps the log for a silent one and calls the app directly:
 
 ```blood hello-test
 ```
 
 ```sh
-blood test
+blood test hello
 ```
+
+```text
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+```
+
+Without a name, `blood test` runs every test in the workspace, and that includes Bloodline's own.
 
 Run `blood check` as well before you commit. `blood test` only checks code that a test reaches, so it can miss a mistake in `main`.
 
