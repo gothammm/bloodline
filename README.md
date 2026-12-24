@@ -44,6 +44,7 @@ Blood is pre-alpha, and so is Bloodline. Both change without a compatibility pro
 Install Blood 0.0.19 as described in [Getting started](docs/pages/start.md), including the `SDKROOT` step if you use macOS 27. Then, from the top of the repository:
 
 ```sh
+blood pkg fetch        # once, to download the locked packages
 blood test             # run the tests
 sh scripts/check.sh    # run everything CI runs
 ```

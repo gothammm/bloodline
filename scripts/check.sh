@@ -3,6 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+blood pkg fetch # a fresh clone has none of the locked packages yet
 blood check
 # Only the framework: warnings in the examples and the docs server make a full lint exit with 1.
 blood lint core server
