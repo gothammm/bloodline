@@ -4,7 +4,7 @@
 A code fence that names a region is filled from tested code:
 
     ```blood hello
-    ```                      copies `// docs: hello` ... `// docs: end` from examples/guide
+    ```                      copies `// docs: hello` ... `// docs: end` from examples/guide or examples/api
     ```blood @path/file.blood
     ```                      copies a whole file
 """
@@ -18,6 +18,7 @@ from pathlib import Path
 DOCS = Path(__file__).resolve().parent
 ROOT = DOCS.parent
 SITE = DOCS / "site"
+SAMPLES = ["guide", "api"]
 
 NAV = [
     ("Learn", ["start", "api", "routing", "handlers", "layers"]),
@@ -32,7 +33,7 @@ ORDER = [slug for _, slugs in NAV for slug in slugs]
 
 def load_regions():
     regions = {}
-    for path in sorted((ROOT / "examples" / "guide").glob("*.blood")):
+    for path in sorted(p for d in SAMPLES for p in (ROOT / "examples" / d).glob("*.blood")):
         name, lines = None, []
         for line in path.read_text().splitlines():
             marker = re.fullmatch(r"\s*// docs: (\S+)", line)
@@ -59,7 +60,7 @@ def fill(source):
         path = ROOT / source[1:]
         return path.read_text().strip("\n"), source[1:]
     if source not in REGIONS:
-        sys.exit(f"no region named {source!r} in examples/guide")
+        sys.exit(f"no region named {source!r} in examples/")
     USED.add(source)
     code, path = REGIONS[source]
     return code, str(path)
