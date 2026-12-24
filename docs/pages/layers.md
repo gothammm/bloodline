@@ -20,7 +20,7 @@ Read it from the outside in. A request travels down the nesting and its response
 | `sessions` | loads the session behind the cookie | `bl.Sessions` |
 | `recover` | turns a failure into its response | |
 
-The last column is what the app must `provide`. An incoming trace id is kept if it is 1 to 64 letters, digits, `-` or `_`. Without `trace`, the log line ends in an empty `trace=`.
+The last column is what the app must `provide`. An incoming trace id is kept if it is 1 to 64 letters, digits, `-` or `_`. Without `trace` outside it, `access_log` leaves out the `trace=` part.
 
 | Header from `secure_headers` | Value |
 |---|---|

@@ -68,6 +68,8 @@ Package {
 }
 ```
 
+> Blood 0.0.19 can only build a `main` that is the `entry` of its package. For any other it reports "unsupported generics", which is [issue #399](https://github.com/anomalyco/blood/issues/399) in Blood. Give each program its own package.
+
 ## Write the app
 
 Put this in `work/hello/hello.blood`:
@@ -126,7 +128,14 @@ ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
 
 Without a name, `blood test` runs every test in the workspace, and that includes Bloodline's own.
 
-Run `blood check` as well before you commit. `blood test` only checks code that a test reaches, so it can miss a mistake in `main`.
+Before you commit, build the app as well:
+
+```sh
+blood check
+blood build hello.main -o hello
+```
+
+`blood test` only checks code that a test reaches, so it can miss a mistake in `main`. A few mistakes in `main` only show when you build.
 
 ## Next
 
