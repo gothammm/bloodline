@@ -1,7 +1,7 @@
 namespace tasks
 
-/// Everything the app needs, in memory: no files, no sockets, no clock.
-priv bundle TestWorld = { sql.sqlite.Memory, std.sys.MemFs, std.sys.Random.Fixed, bl.Sessions.File, bl.Log.Off, App }
+/// Everything the app needs, in memory: no files, no sockets, no real clock.
+priv bundle TestWorld = { sql.sqlite.Memory, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, bl.Sessions.File, bl.Log.Off, App }
 
 /// A signed-in client: its cookie and CSRF token.
 priv struct Client {
@@ -56,6 +56,16 @@ test "an empty title is a 422 naming the field, and a broken body a 400" {
         assert empty.status == 422
         assert empty.body.contains("\"field\":\"title\"")
         assert send(me, bl.Req.post("/tasks", "nope")).status == 400
+    }
+}
+
+test "a body over 64 KiB is a 413" {
+    provide { TestWorld } {
+        sql.migrate(migrations())?
+        let me = sign_in()?
+        let limit: u64 = 64 * 1024
+        assert send(me, bl.Req.post("/tasks", std.text.repeat("x", limit))).status == 400
+        assert send(me, bl.Req.post("/tasks", std.text.repeat("x", limit + 1))).status == 413
     }
 }
 

@@ -63,3 +63,10 @@ test "limit_body accepts the limit and refuses one byte more" {
     assert (try limit_body(Req.post("/", "1234"), 4)).is_ok()
     assert (try limit_body(Req.post("/", "12345"), 4)) is .Err(Fail.PayloadTooLarge)
 }
+
+test "a line break in the path cannot forge a log line" {
+    provide { std.sys.MemFs, Log.File } {
+        let _ = access_log(Req { trace_id: "t1", ..Req.get("/x\r\nGET /admin") }) { _ => Resp.empty(200) }
+        assert std.sys.Fs.read_text("bloodline.log")? == "GET /x  GET /admin -> 200 trace=t1\n"
+    }
+}

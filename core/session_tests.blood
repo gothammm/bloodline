@@ -7,11 +7,11 @@ priv fn whoami(req: Req) -> Resp fails { Fail } {
 }
 
 priv fn visit(cookie: str) -> Resp needs { Sessions } {
-    sessions(Req.get("/me").with_header("cookie", "bl_session=${cookie}")) { req => recover(try whoami(req)) }
+    sessions(Req.get("/me").with_header("cookie", "${SESSION_COOKIE}=${cookie}")) { req => recover(try whoami(req)) }
 }
 
 test "a session can be created, changed and destroyed" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, Sessions.File } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Sessions.File } {
         let session = Sessions.create("ada")?
         assert visit(session.id).body == "ada"
         Sessions.save(Session { data: "grace", ..session.clone() })?
@@ -23,14 +23,14 @@ test "a session can be created, changed and destroyed" {
 }
 
 test "a cookie the store does not know is not a login" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, Sessions.File } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Sessions.File } {
         assert visit(TEST_ID).status == 401
         assert visit("").status == 401
     }
 }
 
 test "a session id cannot reach files outside the store" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, Sessions.File } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Sessions.File } {
         std.sys.Fs.make_dir_all("sessions")?
         std.sys.write_text("secrets.txt", "topsecret")?
         assert Sessions.load("../secrets.txt").is_none()
@@ -40,9 +40,54 @@ test "a session id cannot reach files outside the store" {
     }
 }
 
+test "a session file is not named by the cookie value" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Sessions.File } {
+        let session = Sessions.create("ada")?
+        assert std.sys.Fs.exists(session_path(session.id))?
+        assert !session_path(session.id).contains(session.id)
+        assert !session_path(session.id).contains(csrf_token(session))
+        assert !std.sys.Fs.exists("sessions/${session.id}")?
+    }
+}
+
+test "a session lasts until its limit and is deleted after it" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Sessions.File } {
+        let session = Sessions.create("ada")?
+        std.sys.Clock.Test.advance(std.time.seconds(SESSION_DAYS * 24 * 60 * 60 - 1))
+        assert visit(session.id).body == "ada"
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        assert visit(session.id).status == 401
+        assert !std.sys.Fs.exists(session_path(session.id))?
+    }
+}
+
+test "saving a session starts its time again" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Sessions.File } {
+        let almost = std.time.seconds(SESSION_DAYS * 24 * 60 * 60 - 1)
+        let session = Sessions.create("ada")?
+        std.sys.Clock.Test.advance(almost)
+        Sessions.save(session)?
+        std.sys.Clock.Test.advance(almost)
+        assert visit(session.id).body == "ada"
+    }
+}
+
+test "session data may contain line breaks" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, Sessions.File } {
+        let session = Sessions.create("ada\nadmin\n")?
+        assert visit(session.id).body == "ada\nadmin\n"
+    }
+}
+
+test "sessions are dated by the calendar, not by time since boot" {
+    provide { std.sys.Clock.Live } {
+        assert std.time.utc(std.sys.Clock.wall()).date.year >= 2026
+    }
+}
+
 test "the session cookie is protected" {
     let resp = Resp.empty(200).with_session(Session { id: TEST_ID, data: "" })
-    assert (resp.header("set-cookie") ?? "") == "bl_session=${TEST_ID}; Path=/; HttpOnly; Secure; SameSite=Lax"
+    assert (resp.header("set-cookie") ?? "") == "__Host-bl_session=${TEST_ID}; Path=/; HttpOnly; Secure; SameSite=Lax"
     assert (Resp.empty(200).without_session().header("set-cookie") ?? "").contains("Max-Age=0")
 }
 

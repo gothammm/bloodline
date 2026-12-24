@@ -44,5 +44,5 @@ test "the routing samples behave as documented" {
     assert bl.recover(try handle(bl.Req.get("/tasks/7/"))).status == 404
     let wrong = bl.recover(try handle(bl.Req.delete("/tasks/7")))
     assert wrong.status == 405
-    assert (wrong.header("allow") ?? "") == "GET"
+    assert (wrong.header("allow") ?? "") == "GET, HEAD"
 }

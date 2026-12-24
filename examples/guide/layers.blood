@@ -54,7 +54,7 @@ priv fn delete_everything(req: bl.Req) -> bl.Resp fails { bl.Fail } {
 // docs: end
 
 test "the full stack answers" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, bl.Sessions.File, bl.Log.Off, App } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, bl.Sessions.File, bl.Log.Off, App } {
         assert bl.Web.respond(bl.Req.get("/")).status == 200
         assert bl.Web.respond(bl.Req.get("/x")).status == 404
         assert (bl.Web.respond(bl.Req.get("/x")).header("x-frame-options") ?? "") == "DENY"
