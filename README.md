@@ -75,3 +75,7 @@ blood build docs.main -o bin/docs && bin/docs
 | `examples/tasks/` | a task list with SQLite and sessions |
 | `docs/` | the documentation: pages, theme, build script and server |
 | `scripts/` | the check script |
+
+## License
+
+[MIT](LICENSE)
