@@ -21,15 +21,15 @@ lead: What Bloodline does not do yet, and how fast the rest is.
 
 ## Speed
 
-Measured with `blood bench`, which makes an optimized build, on Apple silicon. Results vary by a few percent between runs:
+Measured with `blood bench`, which makes an optimized build, on Apple silicon. Results vary somewhat between runs:
 
 | What | Median |
 |---|---|
-| Match a route with two parameters, out of seven routes | 110 ns |
-| Decide that nothing matches | 60 ns |
+| Match a route with two parameters, out of seven routes | 130 ns |
+| Decide that nothing matches | 70 ns |
 | Secure headers and `recover` around a response | 50 ns |
-| Build a 422 body | 75 ns |
-| Hash a 4 KB file for its ETag | 2.4 µs |
+| Build a 422 body | 70 ns |
+| Hash a 4 KB file for its ETag | 2.3 µs |
 
 The [tasks app](tasks) answered about 50,000 `GET /tasks` requests a second over 32 kept-alive connections. Each one read a table with a single row from SQLite. The clients were 32 Python processes on the same machine, competing with the server for it.
 
