@@ -65,3 +65,82 @@ test "an address packs in network order" {
     assert pack([127, 0, 0, 1]) == http.LOOPBACK
     assert pack([0, 0, 0, 0]) == http.ANY_ADDR
 }
+
+test "every method reaches the app under its own name" {
+    provide { bl.Log.Off, EchoWeb, Adapter } {
+        for name in ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "QUERY"] {
+            let raw = "${name} /x HTTP/1.1\r\nHost: a\r\nContent-Length: 0\r\n\r\n"
+            let res = http.call_raw(std.bytes.of_str(raw), http.Config {})
+            assert res.body_text()?.starts_with("${name} /x ")
+        }
+    }
+    // `http` treats these specially on the wire, so ask for their names directly.
+    assert method_name(.Head) == "HEAD"
+    assert method_name(.Connect) == "CONNECT"
+    assert method_name(.Trace) == "TRACE"
+}
+
+/// Asks the server to stop while it is still answering.
+priv layer StoppingWeb: bl.Web needs { std.sys.Signals.TestControl } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        std.sys.Signals.Test.inject(std.sys.Signal.Term)
+        bl.Resp.text(200, "last words from ${req.path}")
+    }
+}
+
+/// A port that was free a moment ago.
+priv fn free_port() -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = http.listen(0)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    std.sys.Net.local_port(listener)?
+}
+
+/// Sends one request over TCP, waiting up to five seconds for the server to start listening.
+priv fn fetch(port: u16, path: str) -> str needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, std.tasks.Cancelled } {
+    for _ in 0..500 {
+        match (try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)) {
+            .Ok(conn) => {
+                defer { std.sys.Net.close(move conn) ?? () }
+                std.sys.Net.send(conn, std.bytes.of_str("GET ${path} HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"))?
+                let answer = std.bytes.Bytes.new()
+                while std.sys.Net.recv(conn, mut answer)? > 0 {}
+                return std.text.from_utf8_lossy(answer.view_of())
+            }
+            .Err(_) => std.tasks.sleep(std.time.millis(10))?
+        }
+    }
+    "the server never answered"
+}
+
+test "serve answers over TCP and finishes the request in flight when told to stop" {
+    provide {
+        std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Test, std.tasks.PoolTasks,
+        std.sys.MemFs, bl.Log.File, StoppingWeb
+    } {
+        let port = free_port()?
+        scope {
+            let client = fork {
+                let answer: Option<str> = try fetch(port, "/bye")
+                answer ?? "the request failed"
+            }
+            let served: Option<()> = try serve(port)
+            let answer = std.tasks.Task.join_ok(move client)
+            assert served.is_some()
+            assert answer.starts_with("HTTP/1.1 200")
+            assert answer.ends_with("last words from /bye")
+        }
+        assert std.sys.Fs.read_text("bloodline.log")?.contains("listening on http://127.0.0.1:${port}")
+        assert std.sys.Signals.Test.open_count() == 0
+    }
+}
+
+test "serve fails when the port is taken, and stops watching signals" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Test, bl.Log.Off, EchoWeb } {
+        let listener = http.listen(0)?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let port = std.sys.Net.local_port(listener)?
+        let served: Option<()> = try serve(port)
+        assert served.is_none()
+        assert std.sys.Signals.Test.open_count() == 0
+    }
+}

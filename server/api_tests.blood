@@ -39,6 +39,10 @@ pub service ApiTasks {
 
     @http.delete(path: "/tasks/{id}")
     fn remove(id: u64)
+
+    @http.get(path: "/whoami")
+    @http.headers(user: "X-User")
+    fn whoami(user: str) -> str
 }
 
 priv layer ApiTasksLive: ApiTasks {
@@ -65,6 +69,10 @@ priv layer ApiTasksLive: ApiTasks {
     }
 
     fn remove(_id: u64) {}
+
+    fn whoami(user: str) -> str {
+        user.clone()
+    }
 }
 
 priv fn ask(req: bl.Req) -> bl.Resp needs { Api } {
@@ -132,4 +140,45 @@ test "the TypeScript client comes from the annotations" {
     ] {
         assert out.contains(line)
     }
+}
+
+test "ordinary headers reach the service" {
+    provide { ApiTasksLive, ApiTasks.App, Api.Live } {
+        let resp = ask(bl.Req.get("/whoami").with_header("X-User", "ada"))
+        assert resp.status == 200
+        assert resp.body.contains("ada")
+    }
+}
+
+test "an error from http becomes the failure with the same status" {
+    for status in [400u16, 401, 403, 404, 409, 413, 415, 429, 500, 501, 502, 503, 504] {
+        match (try read_response(http.Response.status(status))) {
+            .Ok(_) => { assert false }
+            .Err(failure) => { assert failure.status() == status }
+        }
+    }
+    let wrong = bl.recover(try read_response(http.Response.wrong_method("GET, PUT")))
+    assert wrong.status == 405
+    assert wrong.header("allow") == .Some("GET, PUT")
+}
+
+test "a 422 names the field only when http does" {
+    let named = bl.recover(try read_response(http.Response.text(422, "{\"field\":\"title\"}")))
+    assert named.status == 422
+    assert named.body.contains("\"field\":\"title\"")
+    assert named.body.contains("expected another value")
+    for body in ["{}", "not json"] {
+        assert bl.recover(try read_response(http.Response.text(422, body.clone()))).status == 400
+    }
+}
+
+test "an error Bloodline has no failure for passes through" {
+    let resp = read_response(http.Response.text(418, "teapot"))?
+    assert resp.status == 418
+    assert resp.body == "teapot"
+}
+
+test "an answer that is not text is a 500" {
+    let resp = bl.recover(try read_response(http.Response.bytes(200, [0xff, 0xfe])))
+    assert resp.status == 500
 }
