@@ -14,6 +14,8 @@ pub struct Limits {
     pub connections: u64 = 1000
     /// How long an open response stays quiet before a sign of life, which keeps proxies from closing it.
     pub heartbeat_ms: u64 = 20_000
+    /// How long a request may send nothing before it is complete.
+    pub progress_ms: u64 = 15_000
     /// How many bytes of events can wait for one listener.
     pub waiting: u64 = 4_194_304
 }
@@ -38,7 +40,10 @@ priv layer LiveAdapter(limits: Limits): http.Exchange needs { bl.Web, bl.Log, ht
         }
         if resp.topic == "" { return http.Outcome.Reply(write_response(resp)) }
         if bodiless { return http.Outcome.Reply(http.Response.empty(resp.status)) }
-        if !http.SseHub.subscribe(meta.conn_id, resp.topic) {
+        let heard = http.SseHub.subscribe(meta.conn_id, resp.topic)
+        for topic in resp.counted { heard = heard && http.SseHub.subscribe(meta.conn_id, topic) }
+        if !heard {
+            http.SseHub.unsubscribe_all(meta.conn_id)
             return http.Outcome.Reply(http.Response.empty(503).with_added_header("retry-after", "5"))
         }
         let open = http.ResponseHead.sse()
@@ -54,7 +59,7 @@ priv layer LiveAdapter(limits: Limits): http.Exchange needs { bl.Web, bl.Log, ht
 pub fn serve_live_on(address: [u8; 4], port: u16, limits: Limits) needs { bl.Web, bl.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, http.SseHub } fails { std.sys.IoError, http.RouteConflict } {
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { std.sys.SignalWatcher.close(move signals) ?? () }
-    let config = http.ServerConfig { addr: pack(address), port, max_conns: limits.connections, drain_ms: 1000, config: http.Config { max_body: limits.body } }
+    let config = http.ServerConfig { addr: pack(address), port, max_conns: limits.connections, drain_ms: 1000, config: http.Config { max_body: limits.body, read_progress_ms: limits.progress_ms } }
     let (server, handle) = http.BoundServer.bind(config)?
     defer handle.release()
     bl.Log.line("listening on http://${address[0]}.${address[1]}.${address[2]}.${address[3]}:${handle.port()}")

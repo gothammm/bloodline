@@ -4,8 +4,8 @@ namespace bl.server
 priv layer RoomWeb: bl.Web needs { bl.Live, std.sys.Signals.TestControl } {
     fn respond(req: bl.Req) -> bl.Resp {
         match req.path {
-            "/listen" => bl.Resp.live("room").with_header("x-room", "7"),
-            "/say" => bl.Resp.text(200, "told ${bl.Live.send("room", "word", "line one\nline two")} of ${bl.Live.listeners("room")}"),
+            "/listen" => bl.Resp.live("room").counted_in("ann").with_header("x-room", "7"),
+            "/say" => bl.Resp.text(200, "told ${bl.Live.send("room", "word", "line one\nline two")} of ${bl.Live.listeners("room")}, ann ${bl.Live.listeners("ann")}"),
             "/bye" => {
                 std.sys.Signals.Test.inject(std.sys.Signal.Term)
                 bl.Resp.text(200, "bye")
@@ -36,7 +36,7 @@ test "a live response stays open for events, and ends with the server" {
     provide {
         std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Test, std.tasks.PoolTasks, std.sys.Random.Fixed, bl.Log.Off
     } {
-        provide { http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 1 }), Sender, RoomWeb } {
+        provide { http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 2 }), Sender, RoomWeb } {
             let port = free_port()?
             scope {
                 let client = fork {
@@ -51,7 +51,7 @@ test "a live response stays open for events, and ends with the server" {
                 assert heard.contains("x-room: 7")
                 assert heard.contains("event: word\n")
                 assert heard.contains("data: line one\ndata: line two\n")
-                assert heard.ends_with("told 1 of 1")
+                assert heard.ends_with("told 1 of 1, ann 1")
             }
             assert std.sys.Signals.Test.open_count() == 0
         }

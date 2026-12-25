@@ -19,6 +19,14 @@ priv fn answer(req: bl.Req) -> bl.Resp needs { bl.Live } fails { bl.Fail } {
 }
 // docs: end
 
+// docs: live-limit
+pub fn listen(topic: str, visitor: str) -> bl.Resp needs { bl.Live } fails { bl.Fail } {
+    let own = "visitor $visitor"
+    if bl.Live.listeners(own) >= 10 { fail .TooManyRequests }
+    bl.Resp.live(topic).counted_in(own)
+}
+// docs: end
+
 // docs: live-serve
 priv fn run() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict } {
     let topics = http.SseHubConfig { max_topics_per_conn: 1 }
@@ -34,4 +42,8 @@ test "a chat keeps its events open, and takes messages" {
         assert bl.Web.respond(bl.Req.post("/say", "hello")).status == 204
         assert bl.Web.respond(bl.Req.get("/nope")).status == 404
     }
+}
+
+test "an open response is counted for its visitor" {
+    provide { bl.Live.Off } { assert listen("chat", "ann")?.counted == ["visitor ann"] }
 }

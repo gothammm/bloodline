@@ -27,3 +27,10 @@ pub layer Live.Off: Live {
 
 /// Keeps the response open, and sends it the events of this topic from now on.
 pub fn Resp.live(topic: str) -> Resp { Resp { topic: topic.clone() } }
+
+/// Also counts the open response as a listener of another topic. With one topic for each visitor, an app can tell with
+/// `Live.listeners` how many responses that visitor holds open, and refuse more.
+pub fn Resp.counted_in(move resp: Resp, topic: str) -> Resp {
+    resp.counted.push(topic.clone())
+    resp
+}

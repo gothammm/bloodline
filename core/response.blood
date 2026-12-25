@@ -8,6 +8,8 @@ pub struct Resp {
     pub data: Vec<u8> = []
     /// Set by `Resp.live`: the response stays open for events of this topic.
     pub topic: str = ""
+    /// Set by `Resp.counted_in`: more topics that count this response while it is open.
+    pub counted: Vec<str> = []
     /// Name and value pairs. A name may repeat, which `Set-Cookie` relies on.
     pub headers: Vec<(str, str)> = []
 }

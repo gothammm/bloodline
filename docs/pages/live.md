@@ -20,7 +20,16 @@ Live responses need `serve_live_on` instead of `serve`, and a hub that remembers
 ```blood live-serve
 ```
 
-`Limits` sets the largest request body, how many connections can be open, how often a quiet response shows a sign of life, and how much can wait for a slow listener.
+`Limits` sets the largest request body, how many connections can be open, how often a quiet response shows a sign of life, how long a request may pause before it is complete, and how much can wait for a slow listener.
+
+## Limit what one visitor holds open
+
+Each open response takes one of the connections. `counted_in` counts it in another topic too, so that you can refuse more from the same visitor:
+
+```blood live-limit
+```
+
+`max_topics_per_conn` has to allow for these topics.
 
 ## What to know
 
