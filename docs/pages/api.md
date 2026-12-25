@@ -38,8 +38,6 @@ The implementation is ordinary code. It gets typed values and returns typed valu
 
 `Api.Live` builds the route table once at startup. Two routes that clash stop the program there, not on a request.
 
-> Name this function as the package's `entry`. Blood 0.0.19 can only build the `main` that the manifest names, and reports any other as "unsupported generics".
-
 ## What a caller sees
 
 | Request | Response |
@@ -63,7 +61,7 @@ The same definition gives the frontend its [hooks](typescript):
 ```blood api-ts
 ```
 
-The annotation also generates a typed Blood client, `TasksApi.Client`, for calling the service from another Blood program.
+The annotation also generates a typed Blood client, `TasksApi.Http.Client`, for calling the service from another Blood program.
 
 ## When to use the router instead
 

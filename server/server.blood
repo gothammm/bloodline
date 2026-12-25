@@ -92,9 +92,6 @@ priv fn method_name(method: http.Method) -> str {
 
 /// `http` drops header names and values that could split the response, so a handler cannot
 /// inject a header by echoing user input.
-///
-/// An empty body is given no content type here, but `http` 0.0.19 still writes `text/plain` on the
-/// wire when a response names none.
 priv fn write_response(resp: bl.Resp) -> http.Response {
     let out = if resp.data.len() > 0 {
         http.Response.bytes(resp.status, resp.data.clone())

@@ -27,7 +27,7 @@ Derive `std.Json` on your types. `req.json` decodes the body, and a body that do
 | `Resp.text(200, body)` | `text/plain; charset=utf-8` |
 | `Resp.html(200, body)` | `text/html; charset=utf-8` |
 | `Resp.json(200, value)` | `application/json` |
-| `Resp.empty(204)` | not set; Blood 0.0.19's HTTP server still sends `text/plain` |
+| `Resp.empty(204)` | not set |
 
 `with_header` replaces a header. `with_added_header` adds another with the same name, which `Set-Cookie` needs. `with_default_header` sets a header only if it is missing.
 

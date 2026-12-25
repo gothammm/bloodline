@@ -1,6 +1,6 @@
 /// Runs a service annotated with `@derive(http.Api)` inside Bloodline's layers and guards.
 ///
-///   provide { TasksLive, TasksApi.App, bl.server.Api.Live, App } { ... }
+///   provide { TasksLive, TasksApi.Http.App, bl.server.Api.Live, App } { ... }
 ///
 ///   bl.server.Api.respond(req)?      // in App, after its guards
 ///
@@ -35,7 +35,7 @@ pub fn refuse(failure: bl.Fail) -> http.Answered {
 }
 
 /// The TypeScript client for an annotated service, from the same definition that serves it:
-/// `bl.server.typescript("Tasks", TasksApi.contract())`.
+/// `bl.server.typescript("Tasks", TasksApi.Http.contract())`.
 pub fn typescript(service: str, contract: http.ApiContract) -> str fails { bl.tsgen.Error } {
     let ops: Vec<bl.tsgen.Op> = []
     for endpoint in contract.endpoints {

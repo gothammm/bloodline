@@ -80,7 +80,7 @@ priv fn ask(req: bl.Req) -> bl.Resp needs { Api } {
 }
 
 test "annotated routes answer with typed arguments and JSON" {
-    provide { ApiTasksLive, ApiTasks.App, Api.Live } {
+    provide { ApiTasksLive, ApiTasks.Http.App, Api.Live } {
         let shown = ask(bl.Req.get("/tasks/42"))
         assert shown.status == 200
         assert shown.body == "{\"id\":42,\"title\":\"first\"}"
@@ -94,7 +94,7 @@ test "annotated routes answer with typed arguments and JSON" {
 }
 
 test "annotated routes fail in the same shape as any other handler" {
-    provide { ApiTasksLive, ApiTasks.App, Api.Live } {
+    provide { ApiTasksLive, ApiTasks.Http.App, Api.Live } {
         for target in ["/tasks/0", "/tasks/abc", "/nope"] {
             assert ask(bl.Req.get(target)).body == bl.Fail.NotFound.to_resp().body
         }
@@ -114,7 +114,7 @@ test "annotated routes fail in the same shape as any other handler" {
 }
 
 test "headers about the original transfer do not confuse the parser" {
-    provide { ApiTasksLive, ApiTasks.App, Api.Live } {
+    provide { ApiTasksLive, ApiTasks.Http.App, Api.Live } {
         let req = bl.Req.post("/tasks", "{\"title\":\"x\"}")
             .with_header("Transfer-Encoding", "chunked")
             .with_header("Content-Length", "3")
@@ -125,14 +125,14 @@ test "headers about the original transfer do not confuse the parser" {
 }
 
 test "a request that is not valid HTTP is a 400" {
-    provide { ApiTasksLive, ApiTasks.App, Api.Live } {
+    provide { ApiTasksLive, ApiTasks.Http.App, Api.Live } {
         assert ask(bl.Req.get("/tasks/1 HTTP/1.1\r\nx: y\r\n\r\n")).status == 400
         assert ask(bl.Req.new("NOPE", "/tasks")).status >= 400
     }
 }
 
 test "the TypeScript client comes from the annotations" {
-    let out = typescript("Tasks", ApiTasks.contract())?
+    let out = typescript("Tasks", ApiTasks.Http.contract())?
     for line in [
         "export function useShowTasks(id: number)",
         "export function useCreateTasks()",
@@ -143,7 +143,7 @@ test "the TypeScript client comes from the annotations" {
 }
 
 test "ordinary headers reach the service" {
-    provide { ApiTasksLive, ApiTasks.App, Api.Live } {
+    provide { ApiTasksLive, ApiTasks.Http.App, Api.Live } {
         let resp = ask(bl.Req.get("/whoami").with_header("X-User", "ada"))
         assert resp.status == 200
         assert resp.body.contains("ada")

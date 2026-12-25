@@ -8,18 +8,18 @@ You need one of these:
 - a Mac with Apple silicon, macOS 15 or later, and the Xcode Command Line Tools
 - Linux with glibc 2.27 or later, and Clang 16 or later
 
-Bloodline is built and tested on Blood 0.0.19. Install that version with the script from the [Blood repository](https://github.com/anomalyco/blood). It checks the download against its published checksum:
+Bloodline is built and tested on Blood 0.0.23. Install that version with the script from the [Blood repository](https://github.com/anomalyco/blood). It checks the download against its published checksum:
 
 ```sh
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-sh install.sh --version 0.0.19
+sh install.sh --version 0.0.23
 export PATH="$HOME/.blood/bin:$PATH"
 blood --version
 ```
 
-The last line prints a version that starts with `blood 0.0.19`. Add the `export` line to your shell profile to keep it.
+The last line prints a version that starts with `blood 0.0.23`. Add the `export` line to your shell profile to keep it.
 
-On macOS 27, Blood 0.0.19 cannot read the newest SDK, and a build stops with `ld: tapi error: malformed file`. List the SDKs you have, and point Blood at one for macOS 26:
+On macOS 27, Blood 0.0.23 cannot read the newest SDK, and a build stops with `ld: tapi error: malformed file`. List the SDKs you have, and point Blood at one for macOS 26:
 
 ```sh
 ls /Library/Developer/CommandLineTools/SDKs
@@ -82,8 +82,6 @@ Package {
 ```
 
 `caps` lists what each package may use, such as the clock, files and sockets. The grants do the same for the packages behind Blood's HTTP server. Blood refuses to build without them.
-
-> Blood 0.0.19 can only build a `main` that is the `entry` of its package. For any other it reports "unsupported generics", which is [issue #399](https://github.com/anomalyco/blood/issues/399) in Blood. Give each program its own package.
 
 ## Write the app
 

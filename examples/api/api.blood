@@ -68,7 +68,7 @@ priv fn handle(req: bl.Req) -> bl.Resp needs { bl.server.Api } fails { bl.Fail }
 
 // docs: api-main
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict } {
-    provide { bl.Log.Stderr, TasksLive, TasksApi.App, bl.server.Api.Live, App } {
+    provide { bl.Log.Stderr, TasksLive, TasksApi.Http.App, bl.server.Api.Live, App } {
         bl.server.serve(8080)?
     }
 }
@@ -76,13 +76,13 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
 
 // docs: api-ts
 priv fn typescript_client() -> str fails { bl.tsgen.Error } {
-    bl.server.typescript("Tasks", TasksApi.contract())?
+    bl.server.typescript("Tasks", TasksApi.Http.contract())?
 }
 // docs: end
 
 // docs: api-test
 test "a missing title is a 422 that names the field" {
-    provide { bl.Log.Off, TasksLive, TasksApi.App, bl.server.Api.Live, App } {
+    provide { bl.Log.Off, TasksLive, TasksApi.Http.App, bl.server.Api.Live, App } {
         let resp = bl.Web.respond(bl.Req.post("/tasks", "{\"title\":\"\"}"))
         assert resp.status == 422
         assert resp.body.contains("\"field\":\"title\"")
@@ -91,7 +91,7 @@ test "a missing title is a 422 that names the field" {
 // docs: end
 
 test "the annotated samples behave as documented" {
-    provide { bl.Log.Off, TasksLive, TasksApi.App, bl.server.Api.Live, App } {
+    provide { bl.Log.Off, TasksLive, TasksApi.Http.App, bl.server.Api.Live, App } {
         assert bl.Web.respond(bl.Req.get("/tasks?limit=1")).body == "[{\"id\":1,\"title\":\"ship it\"}]"
         assert bl.Web.respond(bl.Req.get("/tasks/1")).status == 200
         assert bl.Web.respond(bl.Req.get("/tasks/abc")).status == 404
