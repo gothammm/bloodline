@@ -4,6 +4,8 @@ namespace bl
 pub struct Resp {
     pub status: u16 = 200
     pub body: str = ""
+    /// A body that is not text, such as an image. It is sent instead of `body` unless it is empty.
+    pub data: Vec<u8> = []
     /// Name and value pairs. A name may repeat, which `Set-Cookie` relies on.
     pub headers: Vec<(str, str)> = []
 }
@@ -19,6 +21,11 @@ pub fn Resp.html(status: u16, move body: str) -> Resp {
 /// Encodes any `@derive(std.Json)` value.
 pub fn Resp.json<T: std.Json>(status: u16, value: T) -> Resp {
     Resp { status, body: std.json.encode(value) }.with_header("content-type", "application/json")
+}
+
+/// A body of any kind, such as an image.
+pub fn Resp.bytes(status: u16, move data: Vec<u8>, content_type: str) -> Resp {
+    Resp { status, data }.with_header("content-type", content_type)
 }
 
 pub fn Resp.empty(status: u16) -> Resp {

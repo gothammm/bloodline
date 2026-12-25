@@ -61,6 +61,18 @@ test "an empty response claims no content type" {
     }
 }
 
+priv layer ImageWeb: bl.Web {
+    fn respond(_req: bl.Req) -> bl.Resp { bl.Resp.bytes(200, std.slice.to_vec(b"\x89PNG\0\xff"), "image/png") }
+}
+
+test "a body that is not text goes out byte for byte" {
+    provide { bl.Log.Off, ImageWeb, Adapter } {
+        let res = http.call(http.Method.Get, "/")
+        assert res.content_type == "image/png"
+        assert res.body.as_bytes() == b"\x89PNG\0\xff"
+    }
+}
+
 test "an address packs in network order" {
     assert pack([127, 0, 0, 1]) == http.LOOPBACK
     assert pack([0, 0, 0, 0]) == http.ANY_ADDR

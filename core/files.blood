@@ -1,7 +1,4 @@
 /// Static files, with ETags, conditional requests and byte ranges.
-///
-/// Files must be UTF-8 text (HTML, CSS, JavaScript, JSON, SVG). Serve images and fonts from the
-/// proxy in front of Bloodline.
 namespace bl
 
 /// Serves `path` from under `root`. A path ending in `/` serves its `index.html`.
@@ -11,7 +8,7 @@ pub fn serve_file(root: str, path: str, req: Req) -> Resp needs { std.sys.Fs } f
         fail .NotFound
     }
     let body = read_asset(std.path.join(root, name))?
-    let etag = etag_of(body)
+    let etag = etag_of_bytes(body)
     if matches_etag(req.header("if-none-match") ?? "", etag) {
         // `http` labels a response without a type as plain text, and a cache may copy that label
         // onto the file it already holds. Repeating the real type keeps its copy correct.
@@ -19,17 +16,25 @@ pub fn serve_file(root: str, path: str, req: Req) -> Resp needs { std.sys.Fs } f
     }
     let size = body.len()
     let resp = match parse_range(range_header(req, etag), size)? {
-        .Some(range) if is_text_range(body, range) => {
+        .Some(range) => {
             let (start, end) = range
-            Resp { status: 206, body: body[start..end].clone() }
+            filled(206, body[start..end])
                 .with_header("content-range", "bytes ${start}-${end - 1}/${size}")
         }
-        _ => Resp { body }
+        .None => filled(200, body)
     }
     resp
         .with_header("content-type", content_type(name))
         .with_header("etag", etag)
         .with_header("accept-ranges", "bytes")
+}
+
+/// A response with these bytes, as text when they are.
+priv fn filled(status: u16, bytes: [u8]) -> Resp {
+    match (try std.text.from_utf8_slice(bytes)) {
+        .Ok(body) => Resp { status, body }
+        .Err(_) => Resp { status, data: std.slice.to_vec(bytes) }
+    }
 }
 
 pub fn content_type(path: str) -> str {
@@ -38,12 +43,23 @@ pub fn content_type(path: str) -> str {
     else if path.ends_with(".js") { "text/javascript; charset=utf-8" }
     else if path.ends_with(".json") { "application/json" }
     else if path.ends_with(".svg") { "image/svg+xml" }
+    else if path.ends_with(".wasm") { "application/wasm" }
+    else if path.ends_with(".webmanifest") { "application/manifest+json" }
+    else if path.ends_with(".png") { "image/png" }
+    else if path.ends_with(".jpg") || path.ends_with(".jpeg") { "image/jpeg" }
+    else if path.ends_with(".gif") { "image/gif" }
+    else if path.ends_with(".webp") { "image/webp" }
+    else if path.ends_with(".ico") { "image/x-icon" }
+    else if path.ends_with(".woff2") { "font/woff2" }
+    else if path.ends_with(".pdf") { "application/pdf" }
     else if path.ends_with(".txt") { "text/plain; charset=utf-8" }
     else { "application/octet-stream" }
 }
 
 /// A quoted BLAKE3 digest of the body.
-pub fn etag_of(body: str) -> str {
+pub fn etag_of(body: str) -> str { etag_of_bytes(std.bytes.of_str(body)) }
+
+priv fn etag_of_bytes(body: [u8]) -> str {
     let hasher = std.hash.Blake3.new()
     hasher.update(body)
     let digest = hasher.finish()
@@ -68,9 +84,8 @@ priv fn is_safe_path(path: str) -> bool {
     true
 }
 
-priv fn read_asset(path: str) -> str needs { std.sys.Fs } fails { Fail } {
-    std.sys.Fs.read_text(path) catch {
-        std.Malformed { .. } => fail .UnsupportedMediaType
+priv fn read_asset(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Fail } {
+    std.sys.Fs.read(path) catch {
         std.sys.IoError { kind, .. } => match kind {
             .NotFound | .IsDir | .NotDir => fail .NotFound
             .Other { code } if code == std.os.ENAMETOOLONG => fail .NotFound
@@ -126,9 +141,4 @@ priv fn parse_range(header: str, size: u64) -> Option<(u64, u64)> fails { Fail }
         fail .RangeNotSatisfiable(size)
     }
     .Some((start, std.num.min(last, size - 1) + 1))
-}
-
-/// A range that would cut a character in half is answered with the whole file instead.
-priv fn is_text_range(body: str, range: (u64, u64)) -> bool {
-    body.is_char_boundary(range.0) && body.is_char_boundary(range.1)
 }

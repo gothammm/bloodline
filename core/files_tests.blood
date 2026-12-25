@@ -82,12 +82,25 @@ test "a range that makes no sense is ignored" {
     }
 }
 
-test "a range through the middle of a character gets the whole file" {
+test "a range through the middle of a character is sent as bytes" {
     provide { std.sys.MemFs } {
         seed_assets()?
         let resp = fetch("accent.txt", "range", "bytes=0-1")
+        assert resp.status == 206
+        assert resp.data == b"a\xc3"
+    }
+}
+
+test "a file that is not text is served byte for byte" {
+    provide { std.sys.MemFs } {
+        seed_assets()?
+        std.sys.Fs.write("assets/app.wasm", std.slice.to_vec(b"\0asm\xff\xfe"))?
+        let resp = fetch("app.wasm")
         assert resp.status == 200
-        assert resp.body == "aéb"
+        assert resp.data == b"\0asm\xff\xfe"
+        assert (resp.header("content-type") ?? "") == "application/wasm"
+        assert fetch("app.wasm", "range", "bytes=4-").data == b"\xff\xfe"
+        assert fetch("app.wasm", "if-none-match", resp.header("etag") ?? "").status == 304
     }
 }
 
