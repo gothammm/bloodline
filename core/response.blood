@@ -6,6 +6,8 @@ pub struct Resp {
     pub body: str = ""
     /// A body that is not text, such as an image. It is sent instead of `body` unless it is empty.
     pub data: Vec<u8> = []
+    /// Set by `Resp.live`: the response stays open for events of this topic.
+    pub topic: str = ""
     /// Name and value pairs. A name may repeat, which `Set-Cookie` relies on.
     pub headers: Vec<(str, str)> = []
 }

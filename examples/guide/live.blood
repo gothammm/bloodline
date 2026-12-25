@@ -1,0 +1,37 @@
+namespace guide.live
+
+// docs: live
+pub layer Chat: bl.Web needs { bl.Live } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.recover(try answer(req))
+    }
+}
+
+priv fn answer(req: bl.Req) -> bl.Resp needs { bl.Live } fails { bl.Fail } {
+    match (req.method, req.path) {
+        ("GET", "/events") => bl.Resp.live("chat"),
+        ("POST", "/say") => {
+            bl.Live.send("chat", "message", req.body)
+            bl.Resp.empty(204)
+        }
+        _ => fail .NotFound,
+    }
+}
+// docs: end
+
+// docs: live-serve
+priv fn run() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict } {
+    let topics = http.SseHubConfig { max_topics_per_conn: 1 }
+    provide { bl.Log.Stderr, http.SseHub.Memory(topics), bl.server.Sender, Chat } {
+        bl.server.serve_live_on([127, 0, 0, 1], 8080, bl.server.Limits {})?
+    }
+}
+// docs: end
+
+test "a chat keeps its events open, and takes messages" {
+    provide { bl.Live.Off, Chat } {
+        assert bl.Web.respond(bl.Req.get("/events")).topic == "chat"
+        assert bl.Web.respond(bl.Req.post("/say", "hello")).status == 204
+        assert bl.Web.respond(bl.Req.get("/nope")).status == 404
+    }
+}

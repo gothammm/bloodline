@@ -26,7 +26,7 @@ REPO = "https://github.com/gothammm/bloodline"
 
 NAV = [
     ("Learn", ["start", "api", "routing", "handlers", "layers"]),
-    ("Build", ["sessions", "files", "typescript", "testing"]),
+    ("Build", ["sessions", "files", "live", "typescript", "testing"]),
     ("Run", ["operations", "limits", "upgrading"]),
     ("Example", ["tasks"]),
 ]

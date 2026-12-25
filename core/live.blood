@@ -1,0 +1,29 @@
+/// Live updates: a response that stays open, and events sent to everyone who has one open.
+///
+///   // GET /rooms/7/events
+///   bl.Resp.live("room 7")
+///
+///   // whenever something happens
+///   bl.Live.send("room 7", "message", text)
+///
+/// A browser reads the events with `EventSource`. Serve the app with `bl.server.serve_live_on`.
+namespace bl
+
+pub service Live {
+    /// Sends an event to everyone who listens to the topic, and says how many that is.
+    ///
+    /// A listener that is too slow can miss events. Number them when that matters, so that it can
+    /// tell, and ask for everything anew.
+    fn send(topic: str, event: str, data: str) -> u64
+    /// How many are listening to the topic.
+    fn listeners(topic: str) -> u64
+}
+
+/// Nobody listens. For tests, and for apps that send events but are served without them.
+pub layer Live.Off: Live {
+    fn send(_topic: str, _event: str, _data: str) -> u64 { 0 }
+    fn listeners(_topic: str) -> u64 { 0 }
+}
+
+/// Keeps the response open, and sends it the events of this topic from now on.
+pub fn Resp.live(topic: str) -> Resp { Resp { topic: topic.clone() } }

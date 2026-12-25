@@ -1,0 +1,66 @@
+namespace bl.server
+
+/// `/listen` stays open, `/say` tells everyone who listens, and `/bye` stops the server.
+priv layer RoomWeb: bl.Web needs { bl.Live, std.sys.Signals.TestControl } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        match req.path {
+            "/listen" => bl.Resp.live("room").with_header("x-room", "7"),
+            "/say" => bl.Resp.text(200, "told ${bl.Live.send("room", "word", "line one\nline two")} of ${bl.Live.listeners("room")}"),
+            "/bye" => {
+                std.sys.Signals.Test.inject(std.sys.Signal.Term)
+                bl.Resp.text(200, "bye")
+            }
+            _ => bl.Resp.text(404, "nothing here"),
+        }
+    }
+}
+
+/// Listens, has something said, stops the server, and gives all that it heard.
+priv fn listen(port: u16) -> str needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, std.tasks.Cancelled } {
+    // Waits until the server is there.
+    let _ = fetch(port, "/")?
+    let conn = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    defer { std.sys.Net.close(move conn) ?? () }
+    std.sys.Net.send(conn, std.bytes.of_str("GET /listen HTTP/1.1\r\nHost: a\r\n\r\n"))?
+    let heard = std.bytes.Bytes.new()
+    while !std.text.from_utf8_lossy(heard.view_of()).contains("\r\n\r\n") {
+        if std.sys.Net.recv(conn, mut heard)? == 0 { return "closed too early" }
+    }
+    let told = fetch(port, "/say")?
+    let _ = fetch(port, "/bye")?
+    while std.sys.Net.recv(conn, mut heard)? > 0 {}
+    "${std.text.from_utf8_lossy(heard.view_of())}\n${told}"
+}
+
+test "a live response stays open for events, and ends with the server" {
+    provide {
+        std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Test, std.tasks.PoolTasks, std.sys.Random.Fixed, bl.Log.Off
+    } {
+        provide { http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 1 }), Sender, RoomWeb } {
+            let port = free_port()?
+            scope {
+                let client = fork {
+                    let heard: Option<str> = try listen(port)
+                    heard ?? "the request failed"
+                }
+                let served: Option<()> = try serve_live_on([127, 0, 0, 1], port, Limits {})
+                let heard = std.text.lower(std.tasks.Task.join_ok(move client))
+                assert served.is_some()
+                assert heard.starts_with("http/1.1 200")
+                assert heard.contains("content-type: text/event-stream")
+                assert heard.contains("x-room: 7")
+                assert heard.contains("event: word\n")
+                assert heard.contains("data: line one\ndata: line two\n")
+                assert heard.ends_with("told 1 of 1")
+            }
+            assert std.sys.Signals.Test.open_count() == 0
+        }
+    }
+}
+
+test "nobody hears what is sent without a server" {
+    provide { bl.Live.Off } {
+        assert bl.Live.send("room", "word", "hello") == 0
+        assert bl.Live.listeners("room") == 0
+    }
+}

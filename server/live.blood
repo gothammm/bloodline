@@ -1,0 +1,64 @@
+/// Serves a `bl.Web` application that can answer with `bl.Resp.live`.
+///
+///   provide { std.sys.Host, bl.Log.Stderr } {
+///       provide { http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 1 }), bl.server.Sender, MyApp } {
+///           bl.server.serve_live_on([127, 0, 0, 1], 8080, bl.server.Limits {})?
+///       }
+///   }
+namespace bl.server
+
+pub struct Limits {
+    /// The largest request body, in bytes. Longer ones are a 413.
+    pub body: u64 = 1_048_576
+    /// How many connections can be open at once, live ones included.
+    pub connections: u64 = 1000
+    /// How long an open response stays quiet before a sign of life, which keeps proxies from closing it.
+    pub heartbeat_ms: u64 = 20_000
+    /// How many bytes of events can wait for one listener.
+    pub waiting: u64 = 4_194_304
+}
+
+/// `bl.Live` for an app that is served with `serve_live_on`.
+pub layer Sender: bl.Live needs { http.SseHub } {
+    fn send(topic: str, event: str, data: str) -> u64 {
+        http.SseHub.publish(topic, http.SseFrame { event: event.clone(), id: "", data: data.clone() })
+    }
+    fn listeners(topic: str) -> u64 { http.SseHub.subscriber_count(topic) }
+}
+
+priv layer LiveAdapter(limits: Limits): http.Exchange needs { bl.Web, bl.Log, http.SseHub } {
+    fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let head = read_head(req)
+        let bodiless = head.method == "HEAD"
+        let resp = match (try std.text.from_utf8_slice(req.body_bytes())) {
+            .Ok(body) => bl.Web.respond(bl.Req { body, ..head })
+            .Err(_) => refuse_body(head)
+        }
+        if resp.topic == "" { return http.Outcome.Reply(write_response(resp)) }
+        if bodiless { return http.Outcome.Reply(http.Response.empty(resp.status)) }
+        if !http.SseHub.subscribe(meta.conn_id, resp.topic) {
+            return http.Outcome.Reply(http.Response.empty(503).with_added_header("retry-after", "5"))
+        }
+        let open = http.ResponseHead.sse()
+        for pair in resp.headers {
+            // A header that is not allowed is left out, as `http` does for other responses.
+            open = open.clone().with_added_header(pair.0, pair.1) ?? open
+        }
+        http.Outcome.Sse { head: open, config: http.SseConfig { heartbeat_ms: limits.heartbeat_ms, max_queue_bytes: limits.waiting, write_timeout_ms: 30_000 } }
+    }
+}
+
+/// Listens until SIGINT or SIGTERM, on an IPv4 address you choose, and holds live responses open.
+pub fn serve_live_on(address: [u8; 4], port: u16, limits: Limits) needs { bl.Web, bl.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, http.SseHub } fails { std.sys.IoError, http.RouteConflict } {
+    let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
+    defer { std.sys.SignalWatcher.close(move signals) ?? () }
+    let config = http.ServerConfig { addr: pack(address), port, max_conns: limits.connections, drain_ms: 1000, config: http.Config { max_body: limits.body } }
+    let (server, handle) = http.BoundServer.bind(config)?
+    defer handle.release()
+    bl.Log.line("listening on http://${address[0]}.${address[1]}.${address[2]}.${address[3]}:${handle.port()}")
+    provide { http.WorkerLane.None, http.PipeLane.None, http.Ticker.None, LiveAdapter(limits) } {
+        server.run_on_signals(signals)?
+    }
+}
