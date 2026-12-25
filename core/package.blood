@@ -1,9 +1,14 @@
 /// Bloodline core: requests, responses, routing, layers, guards, sessions and supervision.
-/// Pure Blood with no dependencies outside the standard library, so it needs no capability grants.
+/// Pure Blood with no dependencies outside the standard library.
 Package {
-    name: "bloodline"
+    name: "bl"
     version: "0.2.0"
+    caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
     test_deps: [
         Dep { name: "verify", source: .Blood }
+    ]
+    batches: [
+        Batch { name: "bl", include: ["core/*.blood"], exclude: ["core/*_tests.blood", "core/bench.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["core/*_tests.blood", "core/bench.blood"] }
     ]
 }

@@ -4,8 +4,8 @@ Package {
     version: "0.2.0"
     entry: "tasks.main"
     deps: [
-        Dep { name: "bloodline", source: .Path { path: "../../core" } }
-        Dep { name: "bloodline_server", source: .Path { path: "../../server" }, caps: [.Clock, .Fs, .Net, .Scheduler, .Random, .Process] }
+        Dep { name: "bl", source: .Path { path: "../../core" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.server", source: .Path { path: "../../server" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
     ]

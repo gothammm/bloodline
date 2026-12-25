@@ -25,29 +25,51 @@ export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
 
 ## Set up the project
 
-Make a folder for the project, with a copy of Bloodline and a `hello` folder in it:
+Make a folder for the project:
 
 ```sh
-mkdir -p work/hello && cd work
-git clone https://github.com/gothammm/bloodline
+mkdir hello && cd hello
 ```
 
-You will write the three `.blood` files outside `bloodline`:
+You will write two files in it, `package.blood` and `hello.blood`.
 
-```text
-work/
-├── workspace.blood
-├── bloodline/
-└── hello/
-    ├── package.blood
-    └── hello.blood
-```
+The manifest names your app, the function that starts it, and what it depends on. Bloodline is two packages: `bl` is the framework, and `bl.server` runs an app over HTTP. Blood downloads both from GitHub:
 
-The workspace lets your app use the two Bloodline packages from the folder next to it. Its grants allow the packages behind Blood's HTTP server to use the clock, files and sockets. Blood refuses to build without them:
-
-```text work/workspace.blood
-Workspace {
-    members: ["bloodline/core", "bloodline/server", "hello"]
+```text hello/package.blood
+Package {
+    name: "hello"
+    entry: "hello.main"
+    deps: [
+        Dep {
+            name: "bl"
+            source: .Git {
+                url: "https://github.com/gothammm/bloodline.git"
+                tag: "v0.2.0"
+                path: "core"
+            }
+            caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
+        }
+        Dep {
+            name: "bl.server"
+            source: .Git {
+                url: "https://github.com/gothammm/bloodline.git"
+                tag: "v0.2.0"
+                path: "server"
+            }
+            caps: [
+                .Clock, .Fs, .Net, .Process
+                .Random, .Scheduler, .Stdio
+            ]
+        }
+        Dep {
+            name: "http"
+            source: .Blood
+            caps: [
+                .Clock, .Fs, .Net
+                .Process, .Random, .Scheduler
+            ]
+        }
+    ]
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }
@@ -56,30 +78,13 @@ Workspace {
 }
 ```
 
-The manifest names your app, the function that starts it, and what it depends on. `caps` lists what the server package may use:
-
-```text work/hello/package.blood
-Package {
-    name: "hello"
-    entry: "hello.main"
-    deps: [
-        Dep { name: "bloodline" }
-        Dep {
-            name: "bloodline_server"
-            caps: [
-                .Clock, .Fs, .Net
-                .Scheduler, .Random, .Process
-            ]
-        }
-    ]
-}
-```
+`caps` lists what each package may use, such as the clock, files and sockets. The grants do the same for the packages behind Blood's HTTP server. Blood refuses to build without them.
 
 > Blood 0.0.19 can only build a `main` that is the `entry` of its package. For any other it reports "unsupported generics", which is [issue #399](https://github.com/anomalyco/blood/issues/399) in Blood. Give each program its own package.
 
 ## Write the app
 
-Put this in `work/hello/hello.blood`:
+Put this in `hello/hello.blood`:
 
 ```blood hello
 ```
@@ -93,7 +98,7 @@ Reading from the top:
 
 ## Run it
 
-From `work/hello`, download the packages Bloodline needs and start the app:
+From the `hello` folder, download the packages Bloodline needs and start the app:
 
 ```sh
 blood pkg lock
@@ -132,8 +137,6 @@ blood test hello
 ```text
 ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
 ```
-
-Without a name, `blood test` runs every test in the workspace, and that includes Bloodline's own.
 
 Before you commit, build the app as well:
 
