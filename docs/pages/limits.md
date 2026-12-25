@@ -3,7 +3,7 @@ lead: What Bloodline does not do yet, and how fast the rest is.
 
 ## Not ready for production
 
-- **Blood is pre-alpha.** Its compiler and libraries change without notice. Bloodline is tested on Blood 0.0.19 only, on macOS with Apple silicon.
+- **Blood is pre-alpha.** Its compiler and libraries change without notice. Bloodline is tested on Blood 0.0.19 only, on Linux x86-64 and on macOS with Apple silicon.
 - **The cryptography is unaudited.** CSRF tokens, session file names and ETags use Blood's own implementations.
 - **A trap stops everything.** An array index out of bounds in one handler ends the whole server, for every client. Run it under a service manager that starts it again.
 

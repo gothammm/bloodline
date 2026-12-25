@@ -63,7 +63,7 @@ blood run hello.main    # or api.main, or tasks.main
 
 ## Status
 
-Blood is pre-alpha, and so is Bloodline. Both change without a compatibility promise, and Blood's cryptography has not been audited. Do not use Bloodline in production. It is tested on Blood 0.0.19 only, on macOS with Apple silicon. [Limits](docs/pages/limits.md) lists what is missing.
+Blood is pre-alpha, and so is Bloodline. Both change without a compatibility promise, and Blood's cryptography has not been audited. Do not use Bloodline in production. It is tested on Blood 0.0.19 only, on Linux x86-64 and on macOS with Apple silicon. [Limits](docs/pages/limits.md) lists what is missing.
 
 ## Work on Bloodline
 

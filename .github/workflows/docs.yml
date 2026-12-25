@@ -1,6 +1,6 @@
 name: docs
 
-# Publishes the documentation. It only needs Python, so it does not wait for the Mac that `check` runs on.
+# Publishes the documentation. It only needs Python, so it does not wait for `check`.
 on:
   push:
     branches: [main]

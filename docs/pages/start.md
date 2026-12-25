@@ -3,7 +3,10 @@ lead: Install Blood, write a one-file app, run it and test it.
 
 ## Install Blood
 
-You need a Mac with Apple silicon, macOS 15 or later, and the Xcode Command Line Tools. Blood also runs on Linux, but Bloodline has not been tested there.
+You need one of these:
+
+- a Mac with Apple silicon, macOS 15 or later, and the Xcode Command Line Tools
+- Linux with glibc 2.27 or later, and Clang 16 or later
 
 Bloodline is built and tested on Blood 0.0.19. Install that version with the script from the [Blood repository](https://github.com/anomalyco/blood). It checks the download against its published checksum:
 
