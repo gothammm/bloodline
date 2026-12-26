@@ -1,11 +1,63 @@
-title: Upgrading from 0.1
-lead: Migrate an application from Bloodline 0.1 to 0.2.
+title: Upgrading
+lead: Migrate an application to a newer version of Bloodline.
+
+## From 0.2 to 0.3
+
+Version 0.3 adds [settings](settings), [multiple processes](processes), [worker threads](workers), [live updates](live) and [readiness checks](operations#readiness), and handles requests faster. Most applications only need to change their manifest.
+
+### Update Blood
+
+Version 0.3 requires Blood 0.0.23. Install it as described in [Getting started](start#installing-blood).
+
+### Update the Manifest
+
+The packages moved to a new directory, and `bl.server` needs one more capability:
+
+- Change `tag` to `"v0.3.0"` for both packages.
+- Change `path: "core"` to `path: "packages/core"`, and `path: "server"` to `path: "packages/server"`.
+- Add `.Env` to the `caps` of `bl.server`. A server process reads from its environment whether it is one of [several](processes).
+- If your workspace has a package that depends on your application, add `.Env` to the `caps` of that dependency as well.
+
+Then run `blood pkg lock`.
+
+### Update the Code
+
+These changes are only necessary if your application uses the feature:
+
+- **Annotated APIs**: the generated names moved to `Http`. `TasksApi.App` is now `TasksApi.Http.App`, and the same applies to `Client` and `contract`.
+- **Request headers**: `req.headers` was removed. Read a header with `req.header(name)` and add one with `with_header`. The header lines as sent are in `req.raw_headers`.
+- **Functions that call `serve` or `serve_on`**: if they declare their own `needs`, add `std.sys.Env`. In a test, provide `std.sys.Env.Empty`.
+
+### Declare the Router as a Constant
+
+This change is optional, but recommended. A function that returns a router builds it again for every request, while a `const` is built at compile time:
+
+```text
+// before
+priv fn router() -> bl.Router<Route> {
+    bl.Router.new<Route>()
+        .get("/tasks", .ListTasks)
+}
+
+// after
+priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
+    .get("/tasks", .ListTasks)
+```
+
+Replace `router().resolve(req)?` with `ROUTES.resolve(req)?`.
+
+### Changes in Behavior
+
+- The server logs the reason if it cannot listen on a port.
+- Static files that are not text, such as images and fonts, are served as they are. Range requests are measured in bytes.
+
+## From 0.1 to 0.2
 
 Version 0.2 is a rewrite with a new API. Handlers return a `Resp` and can `fail`, instead of returning a `Result`, and every name is in the `bl` namespace. Replace the old names first, then review the changes in behavior, which the compiler cannot detect.
 
 > Upgrading logs out all users, because the session cookie and the session files have new names.
 
-## Renamed and Removed APIs
+### Renamed and Removed APIs
 
 | 0.1 | 0.2 |
 |---|---|
@@ -37,26 +89,24 @@ Version 0.2 is a rewrite with a new API. Handlers return a `Resp` and can `fail`
 | `supervise_pair` | removed; it ran its children sequentially |
 | `isolate`, `isolate_all` | removed; they had no timeout and therefore no effect |
 
-## Changes in Behavior
-
-### Routing and Parameters
+### Changes in Routing and Parameters
 
 - A trailing slash is significant. Version 0.1 documented this, but ignored the slash.
 - `req.param` and `req.query` return an `Option`, instead of an empty string for a missing value.
 - Path and query parameters are percent-decoded.
 - A numeric parameter that is not a number is a `422`. It was read as `0` before.
 
-### Sessions
+### Changes in Sessions
 
 - The cookie is named `__Host-bl_session` instead of `bl_session`, and session files are named after a hash of the id.
 - Sessions expire after 14 days.
 - A cookie with an unknown session id is no longer treated as logged in.
 
-### Static Files
+### Changes in Static Files
 
 - Unsafe paths are a `404` instead of a `400`.
 - A malformed `Range` header is ignored, and a range that starts past the end of the file is a `416`. Both were a `400` before.
 
-### Supervision
+### Changes in Supervision
 
 - `supervise` takes the job, the restart strategy, the policy and the function to run, in this order.

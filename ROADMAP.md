@@ -74,7 +74,7 @@ packages/
 
 `bl` and `bl.server` are all that a small app needs. Where only one variant needs the database, that variant becomes a package of its own, such as `bl.bus.db`, so that the other stays light.
 
-`core` and `server` are there already. The others arrive with their stages. Apps install a package by its folder, so version 0.3 changes `path: "core"` to `path: "packages/core"`. Apps on `v0.2.0` keep working.
+`core` and `server` are there already. The others arrive with their stages. Apps install a package by its folder, so version 0.3 changed `path: "core"` to `path: "packages/core"`. Apps on `v0.2.0` keep working.
 
 All packages live in this repository and are released together under one version, so an app never has to work out which versions fit together.
 
@@ -383,11 +383,3 @@ Measured on 2026-12-26 with Blood 0.0.23.
 An app that needs `sql.Db` runs there unchanged: the worker holds the pool and gives each request a database from it. Eight workers were slower than four (39,000), for a reason still to be found. Requests that wait in the queue still need a deadline.
 
 So stage 1 uses both: processes for cores and crashes, workers for handlers that wait.
-
-### For the 0.3 upgrade guide
-
-- Packages moved: `path: "core"` is now `path: "packages/core"`, and the same for `server`.
-- `bl.server` needs `.Env` in its `caps`, because a server process learns from its environment that it is one of several. Code that calls `serve`, `serve_on` or `serve_live_on` with its own `needs` list adds `std.sys.Env`, and a test provides `std.sys.Env.Empty`.
-- `Req.headers` is gone. Read headers with `req.header(name)`, and add them with `with_header`. `req.raw_headers` has the text as sent.
-- A `Router` should be a `const`, not a function that builds it on every request.
-- `config` has to be installed before `bl.settings`, or `blood pkg add` asks for a grant.

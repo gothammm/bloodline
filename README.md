@@ -50,7 +50,7 @@ Read the documentation at **https://gothammm.github.io/bloodline/**.
 |---|---|---|
 | [Hello](examples/guide/hello.blood) | the smallest app, with its test | [Getting started](https://gothammm.github.io/bloodline/start) |
 | [JSON API](examples/api/api.blood) | annotated endpoints, typed errors, a TypeScript client | [JSON APIs](https://gothammm.github.io/bloodline/api) |
-| [Tasks](examples/tasks) | SQLite, sessions, CSRF protection and tests for the whole app | [Example: a tasks app](https://gothammm.github.io/bloodline/tasks) |
+| [Tasks](examples/tasks) | SQLite, sessions, CSRF protection and tests for the whole app | [Example: Tasks](https://gothammm.github.io/bloodline/tasks) |
 | [Docs server](docs/serve.blood) | static files and a custom 404 page | [Static files](https://gothammm.github.io/bloodline/files) |
 
 Smaller samples for [routing](examples/guide/routing.blood), [handlers](examples/guide/handlers.blood), [layers and guards](examples/guide/layers.blood), [sessions](examples/guide/sessions.blood) and [logging, health checks and supervision](examples/guide/operations.blood) are in [examples/guide](examples/guide).
@@ -78,7 +78,8 @@ sh scripts/check.sh    # run the checks CI runs
 CI also measures which lines the tests run, with [Bloodwork](https://github.com/gothammm/bloodwork), and fails below 90%. To see the missed lines, build it as its README shows and run:
 
 ```sh
-bloodwork packages/core packages/server --exclude packages/core/bench.blood
+bloodwork packages/core packages/server packages/settings \
+    --exclude packages/core/bench.blood --exclude packages/server/bench.blood
 ```
 
 Build the documentation and serve it at `http://127.0.0.1:8090`. This needs Python 3:
@@ -93,12 +94,13 @@ blood build docs.main -o bin/docs && bin/docs
 | Folder | Contents |
 |---|---|
 | `packages/core/` | the framework: requests, responses, routing, layers, guards, sessions, files, supervision |
-| `packages/server/` | runs an app on Blood's HTTP server |
+| `packages/server/` | serves an app over HTTP, with multiple processes and worker threads |
+| `packages/settings/` | settings from the environment and `.env` files |
 | `examples/guide/` | the Blood samples in the documentation, with tests |
 | `examples/api/` | a JSON API built with annotations |
 | `examples/tasks/` | a task list with SQLite and sessions |
 | `docs/` | the documentation: pages, theme, build script and server |
-| `scripts/` | the check script |
+| `scripts/` | the checks: everything CI runs, end-to-end tests, installation and speed |
 
 ## License
 

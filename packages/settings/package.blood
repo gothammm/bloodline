@@ -1,7 +1,7 @@
 /// Settings from the environment and `.env` files, read once at startup into a struct.
 Package {
     name: "bl.settings"
-    version: "0.2.0"
+    version: "0.3.0"
     caps: [.Env, .Fs, .Stdio]
     deps: [
         Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }

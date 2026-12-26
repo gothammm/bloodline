@@ -3,8 +3,6 @@ lead: Run a supervised set of server processes on one port, for multi-core throu
 
 `bl.server.processes` starts your application multiple times, shares one port between the copies and restarts any that exit. A single process uses one core and is terminated by a trap, such as an out-of-bounds index, which Blood cannot catch. With multiple processes, a trap only affects the requests of the process it occurs in.
 
-> `bl.server.processes` is unreleased. It ships in the version after 0.2.0.
-
 ## Quick Start
 
 Call `processes` at the top of `main`, before anything else, and return if it is `true`:

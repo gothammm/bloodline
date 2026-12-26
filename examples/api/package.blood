@@ -1,7 +1,7 @@
 /// A JSON API built with annotations. Its samples appear in docs/pages/api.md.
 Package {
     name: "api"
-    version: "0.2.0"
+    version: "0.3.0"
     entry: "api.main"
     deps: [
         Dep { name: "bl", source: .Path { path: "../../packages/core" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }

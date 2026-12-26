@@ -3,8 +3,6 @@ lead: Load typed settings from environment variables and `.env` files, and valid
 
 `bl.settings.load` fills a struct from the environment, `.env.local` and `.env`. If any setting is missing or malformed, it reports all of them at once and your application does not start.
 
-> `bl.settings` is unreleased. It ships in the version after 0.2.0.
-
 ## Quick Start
 
 Derive `config.Config` for a struct, and load it in `main`:
@@ -74,7 +72,15 @@ Keep both files out of version control, and commit a `.env.example` that lists t
 
 ```text package.blood
 Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
-Dep { name: "bl.settings", source: ..., caps: [.Env, .Fs, .Stdio] }
+Dep {
+    name: "bl.settings"
+    source: .Git {
+        url: "https://github.com/gothammm/bloodline.git"
+        tag: "v0.3.0"
+        path: "packages/settings"
+    }
+    caps: [.Env, .Fs, .Stdio]
+}
 ```
 
 > If you use `blood pkg add`, add `config` first. Otherwise Blood asks you to approve it as a transitive dependency of `bl.settings`.

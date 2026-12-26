@@ -47,8 +47,8 @@ Package {
             name: "bl"
             source: .Git {
                 url: "https://github.com/gothammm/bloodline.git"
-                tag: "v0.2.0"
-                path: "core"
+                tag: "v0.3.0"
+                path: "packages/core"
             }
             caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
         }
@@ -56,11 +56,11 @@ Package {
             name: "bl.server"
             source: .Git {
                 url: "https://github.com/gothammm/bloodline.git"
-                tag: "v0.2.0"
-                path: "server"
+                tag: "v0.3.0"
+                path: "packages/server"
             }
             caps: [
-                .Clock, .Fs, .Net, .Process
+                .Clock, .Env, .Fs, .Net, .Process
                 .Random, .Scheduler, .Stdio
             ]
         }

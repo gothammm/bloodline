@@ -12,6 +12,19 @@ git -C "$tmp/repo" init -q
 git -C "$tmp/repo" add -A
 git -C "$tmp/repo" -c user.name=check -c user.email=check@localhost commit -q -m check
 rev=$(git -C "$tmp/repo" rev-parse HEAD)
+version=$(sed -n 's/^    version: "\(.*\)"$/\1/p' packages/core/package.blood)
+git -C "$tmp/repo" tag "v$version"
+export BLOOD_PKG_ALLOW_LOCAL=1 # the repository above has a file:// address
+
+# What the page "Getting started" says, word for word except for that address.
+mkdir "$tmp/hello"
+awk '/^```text hello\/package.blood$/ { on = 1; next } /^```$/ { on = 0 } on' docs/pages/start.md |
+    sed "s|https://github.com/gothammm/bloodline.git|file://$tmp/repo|" > "$tmp/hello/package.blood"
+cp examples/guide/hello.blood "$tmp/hello/hello.blood"
+(cd "$tmp/hello" && blood pkg lock && blood test hello && blood check && blood build hello.main -o hello)
+echo "ok: Getting started works"
+
+# All packages together.
 
 from_repo() { echo "source: .Git { url: \"file://$tmp/repo\", rev: \"$rev\", path: \"packages/$1\" }"; }
 cat > "$tmp/app/package.blood" <<END
@@ -49,7 +62,6 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
 }
 END
 cd "$tmp/app"
-export BLOOD_PKG_ALLOW_LOCAL=1 # the repository above has a file:// address
 blood pkg lock
 blood check
 blood build app.main -o app

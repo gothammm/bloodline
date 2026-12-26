@@ -1,7 +1,7 @@
 /// Serves the built documentation. It is also the smallest real Bloodline app.
 Package {
     name: "docs"
-    version: "0.2.0"
+    version: "0.3.0"
     entry: "docs.main"
     deps: [
         Dep { name: "bl", source: .Path { path: "../packages/core" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }

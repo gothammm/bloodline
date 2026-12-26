@@ -3,8 +3,6 @@ lead: Run handlers on a thread pool, so that blocking I/O does not stall the eve
 
 By default, `bl.server.serve` runs every handler on the event loop, one at a time. This is the fastest option for handlers that only compute, but a handler that waits for a database holds up every other request in the process. `bl.server.serve_workers_on` keeps the event loop for network I/O and runs each handler on a pool of worker threads, `4` by default.
 
-> `bl.server.serve_workers_on` is unreleased. It ships in the version after 0.2.0.
-
 ## Quick Start
 
 Your application does not change. It declares the services it needs, such as `sql.Db`, and is free to block:

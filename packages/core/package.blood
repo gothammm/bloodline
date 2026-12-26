@@ -2,7 +2,7 @@
 /// Pure Blood with no dependencies outside the standard library.
 Package {
     name: "bl"
-    version: "0.2.0"
+    version: "0.3.0"
     caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
     test_deps: [
         Dep { name: "verify", source: .Blood }
