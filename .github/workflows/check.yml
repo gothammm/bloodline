@@ -113,3 +113,19 @@ jobs:
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Update the coverage badge"
           gh auth setup-git
           git push -q --force "https://github.com/$GITHUB_REPOSITORY.git" badges
+
+  # A version without a tag is released once everything passes. To make a release, change the version
+  # of all packages and add a section to docs/pages/upgrading.md, which becomes the notes.
+  release:
+    needs: [check, build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Release a new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/release.sh
