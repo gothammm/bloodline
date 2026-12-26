@@ -36,6 +36,25 @@ export function useRemoveTasks(id: number) {
     assert out == want
 }
 
+test "a QUERY is a query with its body in the key" {
+    let out = client("Tasks", [
+        Op { method: "QUERY", name: "search", path: "/tasks" },
+        Op { method: "QUERY", name: "history", path: "/tasks/{id}/changes" },
+    ])?
+    assert out.contains(r#"export function useSearchTasks(body: unknown) {
+  return useQuery({
+    queryKey: ["tasks", body],
+    queryFn: () => client.query(`/tasks`, body),
+  })
+}"#)
+    assert out.contains(r#"export function useHistoryTasks(id: number, body: unknown) {
+  return useQuery({
+    queryKey: ["tasks", id, "changes", body],
+    queryFn: () => client.query(`/tasks/${encodeURIComponent(id)}/changes`, body),
+  })
+}"#)
+}
+
 test "nested paths keep each parameter in the key and the url" {
     let path = "/users/{user_id}/posts/{slug}"
     assert key(parts(path)) == "\"users\", user_id, \"posts\", slug"
@@ -84,7 +103,7 @@ test "a bad operation is refused, and the error says which one" {
     }
     assert reason("GET", "delete", "/tasks") == "the name \"delete\" is a reserved word"
     for method in ["HEAD", "OPTIONS", "get", "", "GET POST"] {
-        assert reason(method, "list", "/tasks") == "the method must be GET, POST, PUT, PATCH or DELETE"
+        assert reason(method, "list", "/tasks") == "the method must be GET, QUERY, POST, PUT, PATCH or DELETE"
     }
 }
 

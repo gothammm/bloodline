@@ -10,7 +10,7 @@ Derive `std.Json` for your types. `req.json` decodes the body, and `Resp.json` e
 ```blood json
 ```
 
-A body that cannot be decoded to the type is a `400`. The `Content-Type` of the request is not checked.
+A body that cannot be decoded to the type is a `400`. The `Content-Type` of the request is not checked. Use the [guard](layers#guards) `require_content_type` for that.
 
 ## Reading the Request
 

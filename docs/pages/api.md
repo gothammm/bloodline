@@ -48,6 +48,7 @@ Invalid requests are rejected before they reach your implementation, with the sa
 | Unknown path | `404` |
 | Path argument of the wrong type, such as `/tasks/abc` | `404` |
 | Unsupported method | `405` with an `Allow` header |
+| `QUERY` without a `Content-Type` | `400` |
 | Missing body field, or one of the wrong type | `422` that names the field |
 
 ## Testing the API

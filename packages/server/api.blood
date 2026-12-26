@@ -18,6 +18,8 @@ pub layer Api.Live: Api needs { http.App } fails { http.RouteConflict } {
     let router: http.Router = http.compile_app()?
 
     fn respond(req: bl.Req) -> bl.Resp fails { bl.Fail } {
+        // The body of a `QUERY` is the question, and `http` does not check that its type is given.
+        if req.method == "QUERY" && (req.header("content-type") ?? "").trim() == "" { fail .BadRequest }
         let wire = to_wire(req)
         let scan: u64 = 0
         let http.Parsed.Whole(head) = http.next_request(wire, mut scan, wire.len()) else {

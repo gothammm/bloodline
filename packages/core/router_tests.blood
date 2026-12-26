@@ -211,3 +211,21 @@ test "a router can be a constant" {
     assert COMPILED.resolve(Req.get("/tasks/7"))?.0 == .Show
     assert COMPILED.resolve(Req.get("/tasks/latest"))?.0 == .Latest
 }
+
+test "QUERY has routes of its own, and is listed when it is missing" {
+    let routes = Router.new<u8>().get("/tasks", 1u8).query("/tasks", 2u8).get("/plain", 3u8)
+    let ask = Req { body: "{}", ..Req.new("QUERY", "/tasks") }
+    let (route, req) = routes.resolve(ask)?
+    assert route == 2 && req.body == "{}"
+    assert routes.resolve(Req.get("/tasks"))?.0 == 1
+    assert (try routes.resolve(Req.post("/tasks", ""))) is .Err(.MethodNotAllowed("GET, QUERY, HEAD"))
+    assert (try routes.resolve(Req.new("QUERY", "/plain"))) is .Err(.MethodNotAllowed("GET, HEAD"))
+}
+
+test "the type of a body has to be there, and be accepted" {
+    let ask = Req.new("QUERY", "/tasks")
+    assert (try require_content_type(ask, ["application/json"])) is .Err(.BadRequest)
+    assert (try require_content_type(ask.clone().with_header("content-type", " ; charset=utf-8"), ["application/json"])) is .Err(.BadRequest)
+    assert (try require_content_type(ask.clone().with_header("content-type", "application/sql"), ["application/json"])) is .Err(.UnsupportedMediaType)
+    assert (try require_content_type(ask.clone().with_header("Content-Type", "Application/JSON; charset=utf-8"), ["text/plain", "application/json"])).is_ok()
+}

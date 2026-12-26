@@ -80,6 +80,12 @@ pub fn Router.delete<E>(move router: Router<E>, pattern: str, move handler: E) -
     router.add("DELETE", pattern, handler)
 }
 
+/// `QUERY` reads like `GET`, but carries its question in the body. Check the type of that body with
+/// `require_content_type`.
+pub fn Router.query<E>(move router: Router<E>, pattern: str, move handler: E) -> Router<E> {
+    router.add("QUERY", pattern, handler)
+}
+
 /// Finds the route for a request, and returns it with the path parameters filled in.
 pub fn Router.resolve<E: std.Clone>(router: Router<E>, req: Req) -> (E, Req) fails { Fail } {
     let best = walk(router, 0, req.path, 0, req.method)

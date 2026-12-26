@@ -37,6 +37,9 @@ pub service ApiTasks {
     @http.post(path: "/tasks", status: 201)
     fn create(input: ApiNewTask) -> ApiTask fails { http.Answered }
 
+    @http.query(path: "/tasks")
+    fn search(input: ApiNewTask) -> Vec<ApiTask>
+
     @http.delete(path: "/tasks/{id}")
     fn remove(id: u64)
 
@@ -52,6 +55,8 @@ priv layer ApiTasksLive: ApiTasks {
         }
         ApiTask { id, title: "first" }
     }
+
+    fn search(input: ApiNewTask) -> Vec<ApiTask> { [ApiTask { id: 5, title: input.title.clone() }] }
 
     fn latest() -> ApiTask {
         ApiTask { id: 9, title: "newest" }
@@ -181,4 +186,14 @@ test "an error Bloodline has no failure for passes through" {
 test "an answer that is not text is a 500" {
     let resp = bl.recover(try read_response(http.Response.bytes(200, [0xff, 0xfe])))
     assert resp.status == 500
+}
+
+test "an annotated QUERY reads its body, and needs a type for it" {
+    provide { ApiTasksLive, ApiTasks.Http.App, Api.Live } {
+        let ask = bl.Req { body: "{\"title\":\"milk\"}", ..bl.Req.new("QUERY", "/tasks") }
+        let found = Api.respond(ask.clone().with_header("content-type", "application/json"))?
+        assert found.status == 200
+        assert found.body.contains("milk")
+        assert (try Api.respond(ask)) is .Err(.BadRequest)
+    }
 }

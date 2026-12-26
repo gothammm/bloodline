@@ -8,7 +8,7 @@ namespace bl.tsgen
 
 /// One operation: `Op { method: "GET", name: "get", path: "/tasks/{id}" }`.
 pub struct Op {
-    /// `GET`, `POST`, `PUT`, `PATCH` or `DELETE`, in capitals.
+    /// `GET`, `QUERY`, `POST`, `PUT`, `PATCH` or `DELETE`, in capitals.
     pub method: str
     pub name: str
     /// The pattern given to the router. A trailing slash is kept, because it is a different path.
@@ -49,7 +49,7 @@ pub fn client(service: str, ops: Vec<Op>) -> str fails { Error } {
             fail Error { subject: subject(op), reason: "the hook name ${hook} is already taken" }
         }
         out.push("\n")
-        out.push(if op.method == "GET" { query_hook(hook, op.path) } else { mutation_hook(hook, op) })
+        out.push(if op.method == "GET" || op.method == "QUERY" { query_hook(hook, op) } else { mutation_hook(hook, op) })
         hooks.push(hook)
     }
     out
@@ -59,9 +59,9 @@ pub fn client(service: str, ops: Vec<Op>) -> str fails { Error } {
 
 priv fn check_op(op: Op) fails { Error } {
     let subject = subject(op)
-    let methods: Vec<str> = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+    let methods: Vec<str> = ["GET", "QUERY", "POST", "PUT", "PATCH", "DELETE"]
     if !methods.contains(op.method) {
-        fail Error { subject, reason: "the method must be GET, POST, PUT, PATCH or DELETE" }
+        fail Error { subject, reason: "the method must be GET, QUERY, POST, PUT, PATCH or DELETE" }
     }
     check_name(subject, "name", op.name)?
     check_path(subject, op.path)?
@@ -137,12 +137,18 @@ priv fn is_digit(c: u8) -> bool {
 
 // Hooks
 
-priv fn query_hook(hook: str, path: str) -> str {
+/// The body of a `QUERY` is part of what is asked, so it is part of the key.
+priv fn query_hook(hook: str, op: Op) -> str {
+    let path = op.path
+    let method = op.method.lower()
+    let asks = op.method == "QUERY"
+    let args = if !asks { params(path) } else if params(path) == "" { "body: unknown" } else { "${params(path)}, body: unknown" }
+    let more = if asks { ", body" } else { "" }
     """
-    export function ${hook}(${params(path)}) {
+    export function ${hook}(${args}) {
       return useQuery({
-        queryKey: [${key(parts(path))}],
-        queryFn: () => client.get(${url(path)}),
+        queryKey: [${key(parts(path))}${more}],
+        queryFn: () => client.${method}(${url(path)}${more}),
       })
     }
 

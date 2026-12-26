@@ -81,9 +81,10 @@ priv fn serving(workers: Workers, body: u16 -> str from {}) -> str needs { Worke
 test "a worker gets the method, path, query and body, and the connection stays open" {
     provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker } {
         let said = serving(Workers {}) { port =>
-            send(port, b"POST /a/b?q=x%20y HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhelloDELETE /c HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+            send(port, b"POST /a/b?q=x%20y HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhelloQUERY /q HTTP/1.1\r\nHost: a\r\nContent-Length: 4\r\n\r\nmilkDELETE /c HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
         }?
         assert said.contains("POST /a/b q=x y body=hello")
+        assert said.contains("QUERY /q q= body=milk")
         assert said.contains("DELETE /c q= body=")
     }
 }

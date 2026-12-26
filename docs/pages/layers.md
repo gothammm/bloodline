@@ -67,6 +67,7 @@ Bloodline includes three guards:
 
 - `limit_body(req, bytes)?` fails with a `413` if the body is larger. The server enforces its own [limit](operations#server-limits) of 1 MiB before that.
 - `require_session(req)?` returns the session, or fails with a `401`.
+- `require_content_type(req, ["application/json"])?` fails with a `400` if the request has no `Content-Type`, and with a `415` if it is not in the list.
 - `require_csrf(req)?` fails with a `403` if a request that changes data has no session or no valid [CSRF token](sessions#csrf-protection).
 
 ## Writing a Guard

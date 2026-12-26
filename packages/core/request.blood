@@ -117,7 +117,7 @@ pub fn Req.json<T: std.Json>(req: Req) -> T fails { Fail } {
 
 /// Whether the method only reads: GET, HEAD and OPTIONS.
 pub fn Req.is_safe(req: Req) -> bool {
-    req.method == "GET" || req.method == "HEAD" || req.method == "OPTIONS"
+    req.method == "GET" || req.method == "HEAD" || req.method == "OPTIONS" || req.method == "QUERY"
 }
 
 priv fn find_header(headers: Vec<(str, str)>, name: str) -> Option<str> {

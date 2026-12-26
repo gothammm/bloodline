@@ -1,0 +1,31 @@
+namespace query_method
+
+// docs: query-method
+enum Route { List, Search }
+
+const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
+    .get("/tasks", .List)
+    .query("/tasks", .Search)
+
+@derive(std.Json)
+struct Filter { words: Vec<str> }
+
+priv fn handle(req: bl.Req) -> bl.Resp fails { bl.Fail } {
+    let (route, req) = ROUTES.resolve(req)?
+    match route {
+        .List => bl.Resp.text(200, "all tasks")
+        .Search => {
+            bl.require_content_type(req, ["application/json"])?
+            let filter = req.json<Filter>()?
+            bl.Resp.text(200, "tasks with ${std.text.join(filter.words, " and ")}")
+        }
+    }
+}
+// docs: end
+
+test "a search is sent in the body" {
+    let ask = bl.Req { body: "{\"words\":[\"milk\",\"eggs\"]}", ..bl.Req.new("QUERY", "/tasks") }
+    assert handle(ask.clone().with_header("content-type", "application/json"))?.body == "tasks with milk and eggs"
+    assert (try handle(ask)) is .Err(.BadRequest)
+    assert handle(bl.Req.get("/tasks"))?.body == "all tasks"
+}

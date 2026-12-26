@@ -47,6 +47,7 @@ The generated code imports `client` from a `client.ts` file next to it. You writ
 const send = (method: string) => async (path: string, body?: unknown) => {
   const res = await fetch(path, {
     method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (!res.ok) throw await res.json()
@@ -55,6 +56,7 @@ const send = (method: string) => async (path: string, body?: unknown) => {
 
 export const client = {
   get: send("GET"),
+  query: send("QUERY"),
   post: send("POST"),
   put: send("PUT"),
   patch: send("PATCH"),
@@ -65,6 +67,8 @@ export const client = {
 ## Query Keys
 
 The query key consists of the segments of the path, with parameters replaced by their values. `/tasks/{id}` has the key `["tasks", id]`.
+
+The hook of a [`QUERY`](routing#the-query-method) operation takes the body as its last argument, and adds it to the key. `QUERY /tasks` has the key `["tasks", body]`, so each search is cached separately, and refetched together with the tasks.
 
 ## Query Invalidation
 
@@ -89,5 +93,5 @@ Operations have to follow these rules:
 
 - Names of services, operations and parameters consist of ASCII letters, digits and underscores, and do not start with a digit. Reserved words are not allowed, so use `remove` instead of `delete`.
 - Hook names are unique, and so are the parameters within a path.
-- The method is `GET`, `POST`, `PUT`, `PATCH` or `DELETE`, in uppercase.
+- The method is `GET`, `QUERY`, `POST`, `PUT`, `PATCH` or `DELETE`, in uppercase.
 - The path starts with a single slash and only contains characters that are valid in a URL path. A trailing slash is preserved.

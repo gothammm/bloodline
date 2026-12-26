@@ -12,6 +12,18 @@ pub fn limit_body(req: Req, max_bytes: u64) fails { Fail } {
     }
 }
 
+/// 400 when the request does not say what type its body has, and 415 when that is not one of
+/// `accepted`, such as `["application/json"]`. Parameters such as `charset` are ignored.
+pub fn require_content_type(req: Req, accepted: [str]) fails { Fail } {
+    let sent = req.header("content-type") ?? ""
+    let kind = sent[0..std.text.find_byte_in(sent, 0, sent.len(), ';')].trim()
+    if kind == "" { fail .BadRequest }
+    for one in accepted {
+        if std.text.eq_ignore_ascii_case(kind, one) { return }
+    }
+    fail .UnsupportedMediaType
+}
+
 /// The current session, or 401.
 pub fn require_session(req: Req) -> Session fails { Fail } {
     let .Some(session) = req.session else {

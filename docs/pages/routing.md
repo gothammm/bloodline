@@ -12,9 +12,22 @@ Add each route with its method, its path and the enum variant it resolves to:
 ```blood router
 ```
 
-The router has a function for the common methods: `get`, `post`, `put`, `patch` and `delete`. Use `add` for any other method.
+The router has a function for the common methods: `get`, `query`, `post`, `put`, `patch` and `delete`. Use `add` for any other method.
 
 > Declare the router as a `const`, as shown above. It is then built once, at compile time. A function that returns a router builds it again for every request.
+
+## The QUERY Method
+
+[`QUERY`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods/QUERY) is a read whose parameters are in the body. Use it for searches that are too long or too sensitive for a URL. Like `GET`, it must not change anything:
+
+```blood query-method
+```
+
+- `require_content_type` fails with a `400` if the request has no `Content-Type`, and with a `415` if the type is not in the list. The specification requires the first for every `QUERY`.
+- `require_csrf` lets `QUERY` through, as HTML forms cannot send it. For a script on another origin, the browser first asks your server for permission with a CORS preflight request.
+- `QUERY` requests to a path that only has a `GET` route are a `405`.
+
+> Proxies, firewalls and clients may not support `QUERY` yet. Test the whole path to your server before you depend on it, or offer the same search with `POST`.
 
 ## Resolving a Request
 

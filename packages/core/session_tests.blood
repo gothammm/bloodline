@@ -93,6 +93,8 @@ test "the session cookie is protected" {
 
 test "csrf: reading needs no token" {
     assert (try require_csrf(Req.get("/tasks"))).is_ok()
+    // A form cannot send it, and a script of another site needs our permission first.
+    assert (try require_csrf(Req { body: "{}", ..Req.new("QUERY", "/tasks") })).is_ok()
 }
 
 test "csrf: changing needs the session's own token" {
