@@ -1,0 +1,27 @@
+namespace soak
+
+test "a steady number did not grow, whatever the start and single peaks" {
+    let v = verdict([10, 5000, 5010, 5000, 9000, 5000, 5020, 5010], 1024)
+    assert !v.grew
+    assert v.highest == 9000
+}
+
+test "a number that keeps rising grew" {
+    let values: Vec<u64> = []
+    for i in 0..40u64 { values.push(5000 + i * 100) }
+    assert verdict(values, 1024).grew
+    assert verdict([20, 20, 21, 22, 24, 25, 26, 27], 2).grew
+    assert !verdict([20, 20, 21, 22, 22, 22, 23, 23], 2).grew
+}
+
+test "reports of several rounds add up" {
+    let all = Answers { codes: Map.new() }
+    let first = r#"{"summary":{"slowest":0.25},"statusCodeDistribution":{"200":90,"503":10},"errorDistribution":{"aborted due to deadline":3}}"#
+    let second = r#"{"summary":{"slowest":null},"statusCodeDistribution":{"200":5},"errorDistribution":{"connection refused":2}}"#
+    count(mut all, first)?
+    count(mut all, second)?
+    assert all.codes.lookup("200") == .Some(95)
+    assert all.codes.lookup("503") == .Some(10)
+    assert all.lost == 2
+    assert all.slowest_ms == 250
+}

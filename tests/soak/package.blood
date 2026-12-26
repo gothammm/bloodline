@@ -1,0 +1,6 @@
+/// Looks for leaks: serves two example apps for hours while their database fails now and then.
+Package {
+    name: "soak"
+    version: "0.3.0"
+    entry: "soak.main"
+}

@@ -1,0 +1,357 @@
+/// soak <new folder for the results> [hours] [minutes between failures]
+///
+/// Serves two example apps with a steady load and records whether their memory, open files or
+/// database connections grow. The PostgreSQL app runs on worker threads with everything from `bl.db`,
+/// the SQLite app on the event loop. In turns, PostgreSQL freezes for 5 seconds or restarts.
+///
+/// Run it in the root of the repository. It needs `oha` and PostgreSQL, uses ports and a database of
+/// its own, and stops only what it started. Every sample is a line in `samples.csv`, and `result.txt`
+/// has the verdict. SIGINT or SIGTERM ends it early.
+namespace soak
+
+priv const RATE: u64 = 100
+priv const SECOND: u64 = 1_000_000_000
+/// The load generator starts again after so many seconds, so that it cannot grow either.
+priv const ROUND: u64 = 600
+priv const FREEZE: u64 = 5
+
+priv struct Failed { why: str }
+
+priv fn seconds() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / SECOND }
+
+priv fn captured(argv: Vec<str>) -> std.sys.Command {
+    let command = std.sys.argv_command(argv)
+    command.stdout = .Capture
+    command.stderr = .Capture
+    command
+}
+
+priv fn must(command: std.sys.Command) -> str needs { std.sys.Process } fails { Failed, std.sys.IoError } {
+    let done = std.sys.Process.run_status(command)?
+    if done.status is .Code { code } && code == 0 { return done.stdout.trim() }
+    fail Failed { why: "${command.program} ${std.text.join(command.args, " ")}: ${done.status}\n${done.stdout}${done.stderr}" }
+}
+
+/// What a command prints.
+priv fn output(argv: Vec<str>) -> str needs { std.sys.Process } fails { Failed, std.sys.IoError } {
+    let command = captured(argv)
+    std.sys.timeout(mut command, 60 * SECOND)
+    must(command)?
+}
+
+priv fn free_port() -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.local_port(fd)?
+}
+
+/// Builds an example with a port of its own, from a copy of the repository.
+priv fn build(folder: str, name: str, source: str, port: u16) -> str needs { std.sys.Fs, std.sys.Process } fails { Failed, std.sys.IoError, std.Malformed } {
+    let path = "$folder/source/$source"
+    let text = std.sys.Fs.read_text(path)?
+    if std.text.count(text, "8080") != 1 { fail Failed { why: "$source no longer names port 8080 once" } }
+    std.sys.Fs.write_atomic(path, text.replace("8080", "$port"))?
+    let program = "$folder/$name"
+    let command = captured(["blood", "build", "$name.main", "--release", "-o", program.clone()])
+    std.sys.in_dir(mut command, "$folder/source")
+    let _ = must(command)?
+    program
+}
+
+priv fn copy_repository(folder: str) needs { std.sys.Fs, std.sys.Process } fails { Failed, std.sys.IoError } {
+    for name in output(["git", "ls-files", "-co", "--exclude-standard"])?.lines() {
+        // A deleted file is listed until the deletion is committed.
+        if !(std.sys.Fs.exists(name) ?? false) { continue }
+        let to = "$folder/source/$name"
+        std.sys.Fs.make_dir_all(to[0..to.rfind("/") ?? 0])?
+        let _ = std.sys.Fs.copy_file(name, to)?
+    }
+}
+
+priv struct Postgres { bin: str, data: str, log: str, port: u16 }
+
+priv fn start_postgres(folder: str) -> Postgres needs { std.sys.Fs, std.sys.Net, std.sys.Process } fails { Failed, std.sys.IoError, std.Malformed } {
+    let bin = output(["pg_config", "--bindir"])?
+    let db = Postgres { bin, data: "$folder/pgdata", log: "$folder/postgres.log", port: free_port()? }
+    let _ = output(["${db.bin}/initdb", "-D", db.data.clone(), "-U", "postgres", "-A", "trust"])?
+    let settings = "${db.data}/postgresql.conf"
+    let text = std.sys.Fs.read_text(settings)?
+    std.sys.Fs.write_atomic(settings, "$text\nport = ${db.port}\nlisten_addresses = '127.0.0.1'\nunix_socket_directories = ''\n")?
+    control(db, ["start"])?
+    db
+}
+
+priv fn control(db: Postgres, words: Vec<str>) needs { std.sys.Process } fails { Failed, std.sys.IoError } {
+    let argv: Vec<str> = ["${db.bin}/pg_ctl", "-D", db.data.clone(), "-l", db.log.clone(), "-w"]
+    argv.append_cloned(words)
+    let command = std.sys.argv_command(argv)
+    // The server outlives pg_ctl and would hold a captured output open.
+    command.stdout = .Null
+    command.stderr = .Null
+    let _ = must(command)?
+}
+
+priv fn ask(db: Postgres, query: str) -> str needs { std.sys.Process } fails { Failed, std.sys.IoError } {
+    output(["${db.bin}/psql", "-h", "127.0.0.1", "-p", "${db.port}", "-U", "postgres", "-Atc", query.clone()])?
+}
+
+/// Stops every PostgreSQL process for a while. Connections stay open and nothing answers.
+priv fn freeze(db: Postgres) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Failed, std.sys.IoError, std.Malformed } {
+    let first = std.sys.Fs.read_text("${db.data}/postmaster.pid")?.lines()[0].clone()
+    let all = output(["pgrep", "-P", first.clone()])?.lines()
+    all.push(first)
+    for pid in all { signal(pid, std.os.SIGSTOP) }
+    std.sys.Clock.sleep(std.time.seconds(FREEZE.to_i64()))
+    for pid in all { signal(pid, std.os.SIGCONT) }
+}
+
+priv fn signal(pid: str, number: i32) needs { std.sys.Process } {
+    let id = std.num.parse_u64(pid) ?? return
+    std.sys.Process.kill(id, number) ?? ()
+}
+
+/// All answers that one app gave.
+priv struct Answers { codes: Map<str, u64>, lost: u64 = 0, slowest_ms: u64 = 0 }
+
+/// Adds the report of one round of `oha`.
+priv fn count(mut all: Answers, report: str) fails { Failed, std.json.Bad } {
+    let doc = std.json.Doc.parse(report)?
+    let root = doc.root()
+    let codes = root.get("statusCodeDistribution") ?? fail Failed { why: "oha reported no status codes" }
+    let fields = codes.fields()
+    while fields.next(codes) is .Some(field) {
+        let code = field.key_str()
+        all.codes.insert(code.clone(), (all.codes.lookup(code) ?? 0) + (field.value.as_u64() ?? 0))
+    }
+    let errors = root.get("errorDistribution") ?? fail Failed { why: "oha reported no errors" }
+    let reasons = errors.fields()
+    while reasons.next(errors) is .Some(field) {
+        // Requests that were open when the round ended are not lost.
+        if !field.key_str().contains("deadline") { all.lost += field.value.as_u64() ?? 0 }
+    }
+    if root.get("summary") is .Some(summary) {
+        // It is null when nothing was answered.
+        if summary.get("slowest") is .Some(slowest) {
+            all.slowest_ms = std.num.max<u64>(all.slowest_ms, ((slowest.as_f64() ?? 0.0) * 1000.0).to_u64())
+        }
+    }
+}
+
+priv struct App { name: str, url: str, report: str, server: Option<std.sys.IoChild>, load: Option<std.sys.IoChild>, answers: Answers }
+
+priv fn background(command: std.sys.Command, move stdout: std.sys.Stream) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    // Its own group, so that Ctrl-C reaches only this program, which then stops the others.
+    std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout, stderr: .Null, own_group: true, reset_sigpipe: true })?
+}
+
+priv fn start_app(folder: str, name: str, path: str, program: str, port: u16, database: str) -> App needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.create_dir("$folder/$name-files")?
+    let command = std.sys.command(program)
+    std.sys.in_dir(mut command, "$folder/$name-files")
+    command.env = .Some(["DATABASE_URL=$database", "PATH=/usr/bin:/bin"])
+    App {
+        name: name.clone(), url: "http://127.0.0.1:$port$path", report: "$folder/$name.json"
+        server: .Some(background(command, .Null)?), load: .None, answers: Answers { codes: Map.new() }
+    }
+}
+
+/// Whether the child has ended. An empty place counts as ended.
+priv fn ended(mut place: Option<std.sys.IoChild>) -> bool needs { std.sys.Process } {
+    let held: Option<std.sys.IoChild> = std.mem.replace(mut place, .None)
+    let .Some(child) = move held else { return true }
+    let exit: Option<std.sys.Exit> = std.sys.IoChild.try_wait(mut child) ?? .Some(.Unknown)
+    if exit is .Some(_) {
+        std.sys.IoChild.abort(move child)
+        return true
+    }
+    put(mut place, move child)
+    false
+}
+
+priv fn put(mut place: Option<std.sys.IoChild>, move child: std.sys.IoChild) needs { std.sys.Process } {
+    let old: Option<std.sys.IoChild> = std.mem.replace(mut place, .Some(move child))
+    if move old is .Some(o) { std.sys.IoChild.abort(move o) }
+}
+
+priv fn stop_all(move apps: Vec<App>) needs { std.sys.Process } {
+    for app in move apps {
+        let App { server, load, .. } = move app
+        if move load is .Some(child) { std.sys.IoChild.abort(move child) }
+        if move server is .Some(child) { std.sys.IoChild.abort(move child) }
+    }
+}
+
+priv fn pid(place: Option<std.sys.IoChild>) -> str {
+    if place is .Some(child) { "${std.sys.IoChild.pid(child)}" } else { "" }
+}
+
+/// Starts the next round of requests once the last one has ended and been counted.
+priv fn keep_loading(mut app: App, left: u64) needs { std.sys.Fs, std.sys.Process } fails { Failed, std.json.Bad, std.sys.IoError, std.Malformed } {
+    let running = app.load is .Some(_)
+    if !ended(mut app.load) { return }
+    if running { count(mut app.answers, std.sys.Fs.read_text(app.report)?)? }
+    if left < 2 { return }
+    let round = std.num.min<u64>(left, ROUND)
+    let command = std.sys.argv_command(["oha", "-z", "${round}s", "-q", "$RATE", "-c", "10", "--no-tui", "--output-format", "json", app.url.clone()])
+    put(mut app.load, background(command, .File { path: app.report.clone() })?)
+}
+
+/// The numbers of one sample, in the order of `COLUMNS`.
+priv const COLUMNS: [str; 5] = ["database_kb", "database_files", "tasks_kb", "tasks_files", "connections"]
+
+priv fn number(text: str) -> u64 fails { Failed } {
+    std.num.parse_u64(text.trim()) ?? fail Failed { why: "expected a number instead of '$text'" }
+}
+
+priv fn open_files(pid: str) -> u64 needs { std.sys.Fs, std.sys.Process } fails { Failed, std.sys.IoError } {
+    if std.os.linux() { return (std.sys.Fs.list("/proc/$pid/fd")?).len() }
+    let found: u64 = 0
+    for line in output(["/usr/sbin/lsof", "-p", pid.clone(), "-Ff"])?.lines() { if line.starts_with("f") { found += 1 } }
+    found
+}
+
+priv fn sample(apps: Vec<App>, db: Postgres) -> Vec<u64> needs { std.sys.Fs, std.sys.Process } fails { Failed, std.sys.IoError } {
+    let row: Vec<u64> = []
+    for app in apps {
+        let id = pid(app.server)
+        row.push(number(output(["ps", "-o", "rss=", "-p", id.clone()])?)?)
+        row.push(open_files(id)?)
+    }
+    row.push(number(ask(db, "SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()")?)?)
+    row
+}
+
+priv fn median(values: [u64]) -> u64 {
+    let sorted: Vec<u64> = []
+    for v in values { sorted.push(v) }
+    sorted.sort()
+    sorted[sorted.len() / 2]
+}
+
+@derive(Copy)
+priv struct Verdict { before: u64, after: u64, highest: u64, grew: bool }
+
+/// Compares the last quarter with the second one. The first is left out, while pools and caches fill.
+/// Growth is more than a tenth, plus `slack` for small numbers.
+priv fn verdict(values: Vec<u64>, slack: u64) -> Verdict requires values.len() >= 4 {
+    let quarter = values.len() / 4
+    let before = median(values.view_of()[quarter..quarter * 2])
+    let after = median(values.view_of()[values.len() - quarter..])
+    let highest: u64 = 0
+    for v in values { highest = std.num.max<u64>(highest, v) }
+    Verdict { before, after, highest, grew: after * 10 > before * 11 + slack * 10 }
+}
+
+/// Loads, breaks and samples until the time is over, and returns the report and whether it passed.
+priv fn watch(folder: str, mut apps: Vec<App>, db: Postgres, length: u64, between: u64) -> (str, bool) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Signals } fails { Failed, std.json.Bad, std.sys.IoError, std.Malformed } {
+    let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
+    defer { std.sys.SignalWatcher.close(move signals) ?? () }
+    let start = seconds()
+    let until = start + length
+    let every = std.num.max<u64>(std.num.min<u64>(60, length / 40), 1)
+    let next_sample = start + every
+    let next_failure = start + between
+    let failures: u64 = 0
+    let rows: Vec<Vec<u64>> = []
+    let csv = std.sys.Fs.open("$folder/samples.csv", .Append)?
+    defer std.sys.Fs.close_quiet(move csv)
+    std.sys.Fs.write_all(csv, "seconds,database_kb,database_files,tasks_kb,tasks_files,connections\n")?
+    while seconds() < until {
+        if (std.sys.Signals.wait(signals, .Some(SECOND / 5)) ?? .None) is .Some(_) {
+            fail Failed { why: "stopped after ${(seconds() - start) / 60} minutes" }
+        }
+        for i in 0..apps.len() {
+            if ended(mut apps[i].server) { fail Failed { why: "${apps[i].name} ended after ${(seconds() - start) / 60} minutes" } }
+            keep_loading(mut apps[i], until.saturating_sub(seconds()))?
+        }
+        if seconds() >= next_sample {
+            next_sample += every
+            let row = sample(apps, db)?
+            let line = "${seconds() - start}"
+            for value in row { line.push(",$value") }
+            std.sys.Fs.write_all(csv, "$line\n")?
+            rows.push(row)
+        }
+        // The last one leaves time to recover.
+        if seconds() >= next_failure && until > seconds() + 2 * FREEZE {
+            next_failure += between
+            failures += 1
+            if failures % 2 == 1 { freeze(db)? } else { control(db, ["-m", "immediate", "restart"])? }
+        }
+    }
+    for i in 0..apps.len() {
+        while apps[i].load is .Some(_) && seconds() < until + 30 {
+            keep_loading(mut apps[i], 0)?
+            std.sys.Clock.sleep(std.time.millis(100))
+        }
+    }
+    report(rows, apps, length, failures)?
+}
+
+priv fn report(rows: Vec<Vec<u64>>, apps: Vec<App>, length: u64, failures: u64) -> (str, bool) needs { std.sys.Process } fails { Failed } {
+    if rows.len() < 4 { fail Failed { why: "only ${rows.len()} samples, which is too few to compare" } }
+    let passed = true
+    let text = "${length / 60} minutes, $failures failures of the database\n"
+    for column in 0..COLUMNS.len() {
+        let values: Vec<u64> = []
+        for row in rows { values.push(row[column]) }
+        let v = verdict(values, if COLUMNS[column].ends_with("_kb") { 1024 } else { 2 })
+        if v.grew { passed = false }
+        text.push("${if v.grew { "GREW" } else { "ok  " }} ${COLUMNS[column]}: ${v.before} -> ${v.after}, highest ${v.highest}\n")
+    }
+    for app in apps {
+        let codes: Vec<str> = []
+        app.answers.codes.for_each { code, n => codes.push("$n with $code") }
+        codes.sort()
+        text.push("${app.name}: ${std.text.join(codes, ", ")}, ${app.answers.lost} without an answer, slowest ${app.answers.slowest_ms} ms\n")
+        let now = output(["curl", "-s", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", app.url.clone()]) ?? "nothing"
+        if app.answers.lost > 0 || now != "200" {
+            passed = false
+            text.push("${app.name} answers $now at the end\n")
+        }
+    }
+    (text, passed)
+}
+
+priv fn run(folder: str, length: u64, between: u64) -> (str, bool) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Signals } fails { Failed, std.json.Bad, std.sys.IoError, std.Malformed } {
+    copy_repository(folder)?
+    let ports = [free_port()?, free_port()?]
+    let database = build(folder, "database", "examples/guide/database.blood", ports[0])?
+    let tasks = build(folder, "tasks", "examples/tasks/main.blood", ports[1])?
+    let db = start_postgres(folder)?
+    defer { control(db, ["-m", "immediate", "stop"]) ?? () }
+    let url = "postgres://postgres@127.0.0.1:${db.port}/postgres?sslmode=disable"
+    let apps: Vec<App> = Vec.new_linear()
+    defer stop_all(move apps)
+    apps.push_linear(start_app(folder, "database", "/notes", database, ports[0], url)?)
+    apps.push_linear(start_app(folder, "tasks", "/tasks", tasks, ports[1], url)?)
+    std.sys.Clock.sleep(std.time.seconds(2)) // the app creates its table
+    let _ = ask(db, "INSERT INTO notes SELECT i, 'note ' || i FROM generate_series(1, 50) i")?
+    watch(folder, mut apps, db, length, between)?
+}
+
+pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.is_empty() {
+        std.sys.Stdio.eprintln("soak <new folder for the results> [hours] [minutes between failures]")
+        return 2
+    }
+    let hours = if args.len() > 1 { std.num.parse_f64(args[1]) ?? 0.0 } else { 24.0 }
+    let minutes = if args.len() > 2 { std.num.parse_f64(args[2]) ?? 0.0 } else { 60.0 }
+    // Never into a folder that is already there.
+    if (try std.sys.Fs.create_dir(args[0])) is .Err(e) {
+        std.sys.Stdio.eprintln("cannot create ${args[0]}: ${e.kind.message()}")
+        return 2
+    }
+    let folder = std.sys.Fs.resolve(args[0])?
+    let (text, passed) = try { run(folder, (hours * 3600.0).to_u64(), (minutes * 60.0).to_u64())? } catch {
+        Failed { why } => ("$why\n", false)
+        std.sys.IoError { kind, path } => ("${kind.message()}: $path\n", false)
+        std.Malformed => ("a file or a report was not valid text\n", false)
+        std.json.Bad { .. } => ("a report of oha was not valid JSON\n", false)
+    }
+    let result = "$text${if passed { "PASSED" } else { "FAILED" }}\n"
+    std.sys.Fs.write_atomic("$folder/result.txt", result)?
+    std.sys.Stdio.write_out(result)?
+    if passed { 0 } else { 1 }
+}

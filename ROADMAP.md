@@ -328,6 +328,11 @@ With `Memory`, a message does not leave its process. An app that needs its messa
 - A dashboard for jobs, events, pools and slow queries.
 - MySQL.
 - One real app in production use, with what it teaches fed back into the framework.
+- **Tooling in Blood.** The goal is a repository without Python. To port, in this order:
+  1. `docs/build.py`, which builds the documentation, on Blood's `md`, `html` and `syntax` packages. The pages it builds have to stay the same.
+  2. `scripts/speed.py`, which compares the benchmarks of two commits in CI.
+  3. The SQLite check inside `scripts/database.sh`, as a mode of `tests/db`.
+- **A shared package for tools** (later): a repository of its own with small Blood packages that all projects install with `blood pkg`. Bloodline, Bloodwork and Scrawl each have their own code to start, watch and stop other programs, so that comes first. The documentation builder could follow, once a second project needs it.
 
 ## How it gets battle-tested
 
@@ -335,7 +340,7 @@ These run from stage 1 on, and grow with it:
 
 - **Hostile input**: random and broken HTTP, JSON and routes, run every night.
 - **Chaos**: a script that kills processes, restarts the database and cuts the network under load, then checks that nothing was lost.
-- **Long runs**: 24 hours at a steady load, watching memory, files and connections.
+- **Long runs** (`tests/soak`): 24 hours at a steady load, watching memory, files and connections, while the database freezes or restarts every hour.
 - **Simulated time** for retries, timeouts, cron and loans, so that hours are tested in milliseconds.
 - **One suite for all adapters**, which a new database or bus has to pass.
 - **Honest benchmarks** against Hono, Elysia, axum and Rails: same machine, same work, including a database, with scripts that anyone can run.
