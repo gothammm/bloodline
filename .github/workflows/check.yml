@@ -59,7 +59,9 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           git fetch -q --depth 1 origin "$BASE"
-          python3 scripts/speed.py "$BASE"
+          blood pkg fetch
+          blood build speed.main -o "$RUNNER_TEMP/speed"
+          "$RUNNER_TEMP/speed" "$BASE"
 
   # Puts the coverage badge on the `badges` branch, where shields.io reads it. A separate job, so that
   # nothing else here can write to the repository.

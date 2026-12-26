@@ -82,10 +82,10 @@ bloodwork packages/core packages/server packages/settings packages/db \
     --exclude packages/core/bench.blood --exclude packages/server/bench.blood
 ```
 
-Build the documentation and serve it at `http://127.0.0.1:8090`. This needs Python 3:
+Build the documentation and serve it at `http://127.0.0.1:8090`:
 
 ```sh
-python3 docs/build.py
+blood build docsite.main -o bin/docsite && bin/docsite
 blood build docs.main -o bin/docs && bin/docs
 ```
 
@@ -100,8 +100,9 @@ blood build docs.main -o bin/docs && bin/docs
 | `examples/guide/` | the Blood samples in the documentation, with tests |
 | `examples/api/` | a JSON API built with annotations |
 | `examples/tasks/` | a task list with SQLite and sessions |
-| `docs/` | the documentation: pages, theme, build script and server |
-| `scripts/` | the checks: everything CI runs, end-to-end tests, installation and speed |
+| `docs/` | the documentation: pages, theme and server |
+| `tools/` | programs for development: the documentation builder and the speed comparison |
+| `scripts/` | the checks: everything CI runs, end-to-end tests and installation |
 
 ## License
 

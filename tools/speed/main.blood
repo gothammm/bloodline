@@ -1,0 +1,152 @@
+/// speed <commit>
+///
+/// Compares the benchmarks of this checkout with those of another commit, on this machine. Run it in
+/// the root of the repository.
+///
+/// Fails if a benchmark allocates more often than before, or takes more than a tenth longer.
+/// Allocations are the same on every run. Times are not, even on a quiet machine, so both versions
+/// take turns and the fastest run of each counts. A benchmark whose own code changed is not compared.
+namespace speed
+
+priv const ROUNDS: u64 = 3
+
+struct Failed { why: str }
+
+/// The best of all runs of one benchmark.
+@derive(Copy)
+struct Best { ns: f64, allocs: f64 }
+
+priv fn files() -> Vec<str> { ["packages/core/bench.blood", "packages/server/bench.blood"] }
+
+/// Runs a command in `folder`, and returns what it prints.
+priv fn output(folder: str, argv: Vec<str>) -> str needs { std.sys.Process } fails { Failed, std.sys.IoError } {
+    let command = std.sys.argv_command(argv)
+    command.stdout = .Capture
+    command.stderr = .Capture
+    std.sys.in_dir(mut command, folder)
+    let done = std.sys.Process.run_status(command)?
+    if done.status is .Code { code } && code == 0 { return done.stdout.clone() }
+    fail Failed { why: "${std.text.join(argv, " ")} failed in $folder: ${done.status}\n${done.stdout}${done.stderr}" }
+}
+
+/// Adds the code of each benchmark in `text`, by its name.
+fn read_sources(text: str, mut found: Map<str, str>) {
+    let name = ""
+    let body = ""
+    for line in text.lines() {
+        if line.starts_with("pub fn bench_") {
+            name = line[7..line.find("(") ?? line.len()].clone()
+            body = ""
+        }
+        if name.is_empty() { continue }
+        body.push("$line\n")
+        if line.starts_with("}") {
+            found.insert(name.clone(), body.clone())
+            name = ""
+        }
+    }
+}
+
+priv fn sources(folder: str) -> Map<str, str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let found: Map<str, str> = Map.new()
+    for file in files() {
+        if std.sys.Fs.exists("$folder/$file")? { read_sources(std.sys.Fs.read_text("$folder/$file")?, mut found) }
+    }
+    found
+}
+
+/// Adds one report of `blood bench` to the best results so far.
+fn add_report(report: str, mut best: Map<str, Best>) fails { Failed, std.json.Bad } {
+    let doc = std.json.Doc.parse(report)?
+    let root = doc.root()
+    let all = root.get("benchmarks") ?? fail Failed { why: "the report has no benchmarks" }
+    let each = all.elems()
+    while each.next(all) is .Some(bench) {
+        let full = (bench.get("name") ?? fail Failed { why: "a benchmark has no name" }).as_str() ?? ""
+        let name = full[(full.rfind(".") ?? fail Failed { why: "unexpected name '$full'" }) + 1..].clone()
+        let stats = bench.get("stats") ?? fail Failed { why: "$name has no stats" }
+        let ns = (stats.get("min_ns_per_iter") ?? fail Failed { why: "$name has no time" }).as_f64() ?? 0.0
+        let allocs = (stats.get("allocs_per_iter") ?? fail Failed { why: "$name has no allocations" }).as_f64() ?? 0.0
+        let was = best.lookup(name) ?? Best { ns, allocs }
+        best.insert(name, Best { ns: std.f64.min(was.ns, ns), allocs: std.f64.max(was.allocs, allocs) })
+    }
+}
+
+priv fn run(folder: str, mut best: Map<str, Best>) needs { std.sys.Fs, std.sys.Process } fails { Failed, std.json.Bad, std.sys.IoError } {
+    for file in files() {
+        if !std.sys.Fs.exists("$folder/$file")? { continue }
+        add_report(output(folder, ["blood", "bench", "--json", "--samples", "5", "--warmup-ms", "20", "--min-ms", "20", file.clone()])?, mut best)?
+    }
+}
+
+/// One digit after the point.
+fn tenths(x: f64) -> str {
+    let n = std.f64.round(x * 10.0).to_u64()
+    "${n / 10}.${n % 10}"
+}
+
+fn percent(ratio: f64) -> str {
+    let n = std.f64.round((ratio - 1.0) * 100.0).to_i64()
+    if n < 0 { "$n%" } else { "+$n%" }
+}
+
+priv fn left(text: str, width: u64) -> str { "$text${" ".repeat(width.saturating_sub(text.len()))}" }
+priv fn right(text: str, width: u64) -> str { "${" ".repeat(width.saturating_sub(text.len()))}$text" }
+
+/// A table of all benchmarks, and what got worse.
+fn compare(before: Map<str, Best>, after: Map<str, Best>, old: Map<str, str>, new: Map<str, str>) -> (str, Vec<str>) {
+    let table = "${left("", 28)}${right("before", 12)}${right("after", 12)}${right("time", 8)}  allocations\n"
+    let problems: Vec<str> = []
+    let names = after.keys()
+    names.sort()
+    for name in names {
+        let now = after.lookup(name) ?? continue
+        let was = before.lookup(name)
+        if was is .Some(b) && old.lookup(name) == new.lookup(name) {
+            let ratio = now.ns / b.ns
+            table.push("${left(name, 28)}${right("${tenths(b.ns)} ns", 12)}${right("${tenths(now.ns)} ns", 12)}${right(percent(ratio), 8)}  ${tenths(b.allocs)} to ${tenths(now.allocs)}\n")
+            if now.allocs > b.allocs + 0.01 { problems.push("$name allocates ${tenths(now.allocs)} times instead of ${tenths(b.allocs)}") }
+            if ratio > 1.10 { problems.push("$name takes ${percent(ratio)} longer") }
+        } else {
+            table.push("${left(name, 28)}${right("", 12)}${right("${tenths(now.ns)} ns", 12)}${right("new", 8)}  ${tenths(now.allocs)}\n")
+        }
+    }
+    (table, problems)
+}
+
+priv fn check(commit: str, base: str) -> (str, Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { Failed, std.json.Bad, std.sys.IoError, std.Malformed } {
+    let _ = output(".", ["git", "archive", "-o", "$base/base.tar", commit.clone()])?
+    let _ = output(base, ["tar", "-xf", "base.tar"])?
+    for folder in [base.clone(), "."] { let _ = output(folder, ["blood", "pkg", "fetch"])? }
+    let before: Map<str, Best> = Map.new()
+    let after: Map<str, Best> = Map.new()
+    for _ in 0..ROUNDS {
+        run(base, mut before)?
+        run(".", mut after)?
+    }
+    compare(before, after, sources(base)?, sources(".")?)
+}
+
+pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() != 1 {
+        std.sys.Stdio.eprintln("speed <commit>")
+        return 2
+    }
+    let base = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/bloodline-speed-${std.sys.Process.pid()}"
+    std.sys.Fs.create_dir(base)?
+    defer std.sys.Fs.remove_tree(base) ?? ()
+    let why = try {
+        let (table, problems) = check(args[0], base)?
+        std.sys.Stdio.write_out(table)?
+        if problems.is_empty() { return 0 }
+        std.text.join(problems, "\n")
+    } catch {
+        Failed { why } => why
+        std.sys.IoError { kind, path } => "$path: ${kind.message()}"
+        std.Malformed => "a file is not valid UTF-8"
+        std.json.Bad { .. } => "a report of blood bench is not valid JSON"
+    }
+    std.sys.Stdio.eprintln(why)
+    1
+}

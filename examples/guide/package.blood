@@ -1,4 +1,4 @@
-/// Every code sample in the documentation. `docs/build.py` copies the marked regions into the
+/// Every code sample in the documentation. `tools/docs` copies the marked regions into the
 /// pages, so a sample that stops compiling or passing fails the test run.
 Package {
     name: "guide"

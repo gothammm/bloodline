@@ -1,0 +1,93 @@
+namespace docsite
+
+priv fn book() -> Book { Book { regions: Map.new(), used: std.Set.new(), links: [] } }
+
+priv fn html(text: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError, std.Malformed } {
+    let b = book()
+    render(mut b, text)?.html
+}
+
+test "inline text is escaped and marked up" {
+    let b = book()
+    assert inline(mut b, "a < b & **c** \"d\"") == "a &lt; b &amp; <strong>c</strong> \"d\""
+    assert inline(mut b, "`Vec<str>` and `**x**`") == "<code class=\"short\">Vec&lt;str&gt;</code> and <code class=\"short\">&#42;&#42;x&#42;&#42;</code>"
+    assert inline(mut b, "`a_name_that_is_rather_long`") == "<code>a_name_that_is_rather_long</code>"
+    assert inline(mut b, "**[`x`](y)**") == "<strong><a href=\"y\"><code class=\"short\">x</code></a></strong>"
+    for same in ["**", "** a", "a `b", "[a]", "[a](b c)", "[a](", "**a\nb**"] { assert inline(mut b, same) == same }
+}
+
+test "links to other pages are collected, others are not" {
+    let b = book()
+    let _ = inline(mut b, "[a](routing#groups), [b](/), [c](https://example.com) and [d](/start)")
+    assert b.links == ["routing#groups", "index", "start"]
+}
+
+test "blocks" {
+    provide { std.sys.MemFs } {
+        assert html("one\ntwo\n\n> note")? == "<p>one\ntwo</p>\n<p class=\"note\">note</p>"
+        assert html("- a\n- b\n\n1. c\n2. d")? == "<ul><li>a</li><li>b</li></ul>\n<ol><li>c</li><li>d</li></ol>"
+        assert html("## The `x` part")? == "<h2 id=\"the-x-part\"><a href=\"#the-x-part\">The <code class=\"short\">x</code> part</a></h2>"
+        assert html("| a | b |\n|---|---|\n| 1 | 2 |")? == "<div class=\"table\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div>"
+        assert html("<div>\n**raw**\n</div>")? == "<div>\n**raw**\n</div>"
+        assert html("```text\na\n\n## b\n```")? == "<figure class=\"code\"><pre tabindex=\"0\"><code>a\n\n## b</code></pre></figure>"
+    }
+}
+
+test "what is not supported is refused" {
+    provide { std.sys.MemFs } {
+        for text in ["# title", "* item", "  indented", "2. two", "#### deep", "```blood nowhere\n```", "```text\nno end"] {
+            let accepted: Option<str> = try html(text)
+            assert accepted is .None
+        }
+    }
+}
+
+test "a code block shows a region or a file" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/app.blood", "\nlet x = 1\n")?
+        let regions: Map<str, Region> = Map.new()
+        read_regions("a.blood", "x\n// docs: one\n    fn a() {}\n\n// docs: end\ny", mut regions)?
+        let b = Book { regions, used: std.Set.new(), links: [] }
+        assert render(mut b, "```blood one\n```")?.html == "<figure class=\"code\"><figcaption>a.blood</figcaption><pre tabindex=\"0\"><code>    <span class=\"k\">fn</span> a() {}</code></pre></figure>"
+        assert b.used.contains("one")
+        assert render(mut b, "```blood @/app.blood\n```")?.html.contains("<span class=\"k\">let</span> x = <span class=\"n\">1</span></code>")
+    }
+}
+
+test "regions must be closed and have different names" {
+    let regions: Map<str, Region> = Map.new()
+    read_regions("a.blood", "// docs: one\n// docs: end", mut regions)?
+    for text in ["// docs: two", "// docs: one\n// docs: end", "// docs: two\n// docs: three\n// docs: end", "// docs: end"] {
+        assert (try read_regions("b.blood", text, mut regions)) is .Err(_)
+    }
+}
+
+test "code is highlighted" {
+    assert highlight("let n = 10_0 // <n>", "blood") == "<span class=\"k\">let</span> n = <span class=\"n\">10_0</span> <span class=\"c\">// &lt;n&gt;</span>"
+    assert highlight("@derive(Eq) x.match", "blood") == "<span class=\"a\">@derive</span>(<span class=\"t\">Eq</span>) x.match"
+    assert highlight("\"a \\\" // b\" c", "blood") == "<span class=\"s\">&quot;a \\&quot; // b&quot;</span> c"
+    assert highlight("\"open", "blood") == "&quot;open"
+    assert highlight("const a = `b`", "ts") == "<span class=\"k\">const</span> a = <span class=\"s\">`b`</span>"
+    assert highlight("# note\ncurl 'x' # y", "sh") == "<span class=\"c\"># note</span>\n<span class=\"k\">curl</span> <span class=\"s\">&#x27;x&#x27;</span> # y"
+    assert highlight("{\"a\": 1.5}", "json") == "{<span class=\"s\">&quot;a&quot;</span>: <span class=\"n\">1</span>.<span class=\"n\">5</span>}"
+    assert highlight("let <x>", "text") == "let &lt;x&gt;"
+    assert highlight("é \"ü\"", "blood") == "é <span class=\"s\">&quot;ü&quot;</span>"
+}
+
+test "a section becomes plain text for the search" {
+    assert plain("See [the `x`](y).\n\n- **one**\n- two\n\n| a | b |\n|---|---|\n\nfourth") == "See the x. one two a b"
+}
+
+test "broken links and unused samples are found" {
+    let regions: Map<str, Region> = Map.new()
+    read_regions("a.blood", "// docs: one\n// docs: end", mut regions)?
+    let anchors: Map<str, Vec<str>> = Map.new()
+    anchors.insert("start", ["install"])
+    let b = Book { regions, used: std.Set.new(), links: ["start", "start#install", "start#nope", "nowhere"] }
+    assert problems(b, anchors) == ["broken link: start#nope", "broken link: nowhere", "unused region: one"]
+}
+
+test "the template takes each value once" {
+    assert fill("<{{a}}|{{b}}>", [("a", "{{b}}"), ("b", "2")])? == "<{{b}}|2>"
+    assert (try fill("{{c}}", [])) is .Err(_)
+}

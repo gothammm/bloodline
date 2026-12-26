@@ -8,15 +8,16 @@ blood check
 # Only the framework: warnings in the examples and the docs server make a full lint exit with 1.
 blood lint packages/core packages/server packages/settings packages/db
 blood test
-python3 docs/build.py
 
 # `blood check` and `blood test` can both pass on a `main` that does not build, so build them all.
 # One at a time: nothing says that two blood commands can safely share one store.
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-for entry in hello.main settings.main processes.main workers.main database.main crashy.main dbtrial.main soak.main api.main tasks.main docs.main; do
+for entry in hello.main settings.main processes.main workers.main database.main crashy.main dbtrial.main soak.main api.main tasks.main docs.main docsite.main speed.main; do
     blood build "$entry" -o "$out/${entry%.main}"
 done
+
+"$out/docsite"
 
 bash scripts/processes.sh "$out/crashy"
 bash scripts/database.sh "$out/dbtrial"

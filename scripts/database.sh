@@ -50,12 +50,8 @@ wait "$watch" || fail "a server that stops"
 echo "ok: a server that stops and starts"
 
 # SQLite: no update is lost, however many processes write.
-count() { python3 - "$1" <<'END'
-import sqlite3, sys
-db = sqlite3.connect(sys.argv[1])
-print(db.execute("select n from counter").fetchone()[0], db.execute("pragma integrity_check").fetchone()[0])
-END
-}
+# The files are read by SQLite itself, not by Blood's own implementation of it.
+count() { echo "$(sqlite3 "$1" 'SELECT n FROM counter') $(sqlite3 "$1" 'PRAGMA integrity_check')"; }
 jobs_=()
 for i in 1 2 3 4; do "$app" "$tmp/a.db" write 250 > "$tmp/write$i.out" 2>&1 & jobs_+=($!); done
 for job in "${jobs_[@]}"; do wait "$job" || fail "four processes that write to one SQLite file"; done

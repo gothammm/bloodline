@@ -1,0 +1,47 @@
+namespace speed
+
+priv fn report(ns: str, allocs: str) -> str {
+    "{\"benchmarks\":[{\"name\":\"bl.bench_route\",\"stats\":{\"min_ns_per_iter\":$ns,\"allocs_per_iter\":$allocs}}]}"
+}
+
+priv fn results(reports: Vec<str>) -> Map<str, Best> fails { Failed, std.json.Bad } {
+    let best: Map<str, Best> = Map.new()
+    for r in reports { add_report(r, mut best)? }
+    best
+}
+
+priv fn code(body: str) -> Map<str, str> {
+    let found: Map<str, str> = Map.new()
+    read_sources("/// Doc\npub fn bench_route(n: u64) {\n    $body\n}\n\nfn other() {}\n", mut found)
+    found
+}
+
+test "the fastest run counts, and the most allocations" {
+    let best = results([report("12.5", "1"), report("10", "2"), report("11", "0")])?
+    let b = best.lookup("bench_route") ?? Best { ns: 0.0, allocs: 0.0 }
+    assert b.ns == 10.0 && b.allocs == 2.0
+}
+
+test "slower code and more allocations are problems" {
+    let same = code("a")
+    let before = results([report("100", "1")])?
+    let (table, none) = compare(before, results([report("109", "1")])?, same, same)
+    assert none.is_empty() && table.contains("+9%")
+    let (_, slower) = compare(before, results([report("112", "1")])?, same, same)
+    assert slower == ["bench_route takes +12% longer"]
+    let (_, more) = compare(before, results([report("80", "2")])?, same, same)
+    assert more == ["bench_route allocates 2.0 times instead of 1.0"]
+}
+
+test "a benchmark that is new or changed is not compared" {
+    let after = results([report("900", "9")])?
+    let (table, changed) = compare(results([report("1", "0")])?, after, code("a"), code("b"))
+    assert changed.is_empty() && table.contains("new")
+    let (_, added) = compare(Map.new(), after, Map.new(), code("b"))
+    assert added.is_empty()
+}
+
+test "a report without benchmarks is an error" {
+    let accepted: Option<Map<str, Best>> = try results(["{}"])
+    assert accepted is .None
+}

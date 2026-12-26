@@ -1,0 +1,248 @@
+/// Renders the part of Markdown that the pages use, and refuses the rest.
+///
+/// A code fence that names a region is filled from tested code:
+///
+///   ```blood hello              copies `// docs: hello` to `// docs: end` from the examples
+///   ```blood @path/file.blood   copies a whole file
+namespace docsite
+
+pub struct Problem { why: str }
+
+/// A piece of an example between two markers.
+pub struct Region { code: str, path: str }
+
+/// What the pages have in common while they are rendered.
+pub struct Book {
+    regions: Map<str, Region>
+    used: std.Set<str>
+    /// Links to other pages, to check at the end.
+    links: Vec<str>
+}
+
+pub struct Rendered {
+    html: str
+    /// Anchor and title of each section.
+    toc: Vec<(str, str)>
+    /// The anchors below a section.
+    anchors: Vec<str>
+}
+
+pub fn slugify(text: str) -> str {
+    let out = ""
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == 96 || b == 42 { continue }
+        if is_upper(b) { out.push_byte((b + 32) & 127) }
+        else if is_lower(b) || is_digit(b) { out.push_byte(b & 127) }
+        else if !out.is_empty() && !out.ends_with("-") { out.push("-") }
+    }
+    if out.ends_with("-") { out[0..out.len() - 1].clone() } else { out }
+}
+
+/// `**text**` on one line.
+priv fn bold(text: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    loop {
+        let open = std.text.find_from(text, "**", at) ?? break
+        // There has to be something between the two.
+        let from = open + 2
+        if from >= text.len() { break }
+        let close = std.text.find_from(text, "**", from + 1) ?? break
+        let inner = text[from..close]
+        if inner.contains("\n") {
+            out.push(text[at..open + 1])
+            at = open + 1
+            continue
+        }
+        out.push(text[at..open])
+        out.push("<strong>$inner</strong>")
+        at = close + 2
+    }
+    out.push(text[at..])
+    out
+}
+
+/// A link that starts at `at`: its label, its target and where it ends.
+priv fn link_at(text: str, at: u64) -> Option<(str, str, u64)> {
+    let from = at + 2
+    loop {
+        if from >= text.len() { return .None }
+        let middle = std.text.find_from(text, "](", from) ?? return .None
+        let label = text[at + 1..middle].clone()
+        if label.contains("\n") { return .None }
+        let end = std.text.find_from(text, ")", middle + 2) ?? return .None
+        let target = text[middle + 2..end].clone()
+        if !target.is_empty() && !target.contains(" ") && !target.contains("\n") { return .Some((label, target, end + 1)) }
+        from = middle + 1
+    }
+}
+
+/// Replaces each link by what `each` makes of its label and target.
+priv fn links(text: str, each: (str, str) -> str) -> str {
+    let out = ""
+    let at: u64 = 0
+    loop {
+        let open = std.text.find_from(text, "[", at) ?? break
+        out.push(text[at..open])
+        match link_at(text, open) {
+            .Some((label, target, end)) => { out.push(each(label, target)); at = end }
+            .None => { out.push("["); at = open + 1 }
+        }
+    }
+    out.push(text[at..])
+    out
+}
+
+pub fn inline(mut book: Book, text: str) -> str {
+    let joined = ""
+    let at: u64 = 0
+    loop {
+        let open = std.text.find_from(text, "`", at) ?? break
+        let close = std.text.find_from(text, "`", open + 1) ?? break
+        if close == open + 1 { joined.push(bold(escape_text(text[at..close]))); at = close; continue }
+        joined.push(bold(escape_text(text[at..open])))
+        let code = text[open + 1..close]
+        // Short names stay on one line; long ones may wrap.
+        let short = if std.text.char_count(code) <= 18 { " class=\"short\"" } else { "" }
+        // The stars must survive the search for bold text below.
+        joined.push("<code$short>${escape(code).replace("**", "&#42;&#42;")}</code>")
+        at = close + 1
+    }
+    joined.push(bold(escape_text(text[at..])))
+    let found: Vec<str> = []
+    let linked = links(joined) { label, target =>
+        if !target.starts_with("http:") && !target.starts_with("https:") { found.push(target.clone()) }
+        "<a href=\"$target\">$label</a>"
+    }
+    for target in found {
+        let page = if target.starts_with("/") { target[1..].clone() } else { target.clone() }
+        book.links.push(if page.is_empty() { "index" } else { page })
+    }
+    bold(linked)
+}
+
+priv fn code_block(mut book: Book, info: str, body: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError, std.Malformed } {
+    let (lang, source) = match (try std.text.split_once(info, " ")) {
+        .Ok(pair) => (pair.before.clone(), pair.after.clone())
+        .Err(_) => (info.clone(), "")
+    }
+    let code = body.clone()
+    let caption = source.clone()
+    if lang == "blood" && source.starts_with("@") {
+        caption = source[1..].clone()
+        code = std.sys.Fs.read_text(caption)?.trim_matches("\n")
+    } else if lang == "blood" && source != "" {
+        let .Some(sample) = book.regions.get_view_str(source) else { fail Problem { why: "no region named '$source' in examples/" } }
+        code = sample.code.clone()
+        caption = sample.path.clone()
+        let _ = book.used.insert(source.clone())
+    }
+    if caption.ends_with(".blood") { lang = "blood" }
+    let head = if caption == "" { "" } else { "<figcaption>${escape(caption)}</figcaption>" }
+    "<figure class=\"code\">$head<pre tabindex=\"0\"><code>${highlight(code, lang)}</code></pre></figure>"
+}
+
+priv fn cells(row: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for cell in row.trim().trim_matches("|").split("|") { out.push(cell.trim()) }
+    out
+}
+
+/// The text after `1. `, whatever the number is.
+priv fn numbered(line: str) -> Option<str> {
+    let i: u64 = 0
+    while i < line.len() && is_digit(line.byte(i)) { i += 1 }
+    if i > 0 && std.text.matches_at(line, i, ". ") { .Some(line[i + 2..].clone()) } else { .None }
+}
+
+pub fn render(mut book: Book, text: str) -> Rendered needs { std.sys.Fs } fails { Problem, std.sys.IoError, std.Malformed } {
+    let lines = text.lines()
+    let out: Vec<str> = []
+    let toc: Vec<(str, str)> = []
+    let anchors: Vec<str> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        let line = lines[i].clone()
+        if line.trim().is_empty() {
+            i += 1
+        } else if line.starts_with("```") {
+            let body: Vec<str> = []
+            i += 1
+            while i < lines.len() && lines[i] != "```" { body.push(lines[i].clone()); i += 1 }
+            if i == lines.len() { fail Problem { why: "a code block has no end: '$line'" } }
+            i += 1
+            out.push(code_block(mut book, line[3..].trim(), std.text.join(body, "\n"))?)
+        } else if line.starts_with("## ") {
+            let title = line[3..].clone()
+            let anchor = slugify(title)
+            out.push("<h2 id=\"$anchor\"><a href=\"#$anchor\">${inline(mut book, title)}</a></h2>")
+            toc.push((anchor, title))
+            i += 1
+        } else if line.starts_with("### ") {
+            let title = line[4..].clone()
+            let anchor = slugify(title)
+            out.push("<h3 id=\"$anchor\">${inline(mut book, title)}</h3>")
+            anchors.push(anchor)
+            i += 1
+        } else if line.starts_with("|") {
+            let rows = ""
+            let head = ""
+            let first = i
+            while i < lines.len() && lines[i].starts_with("|") {
+                if i == first {
+                    for cell in cells(lines[i]) { head.push("<th scope=\"col\">${inline(mut book, cell)}</th>") }
+                } else if i > first + 1 {
+                    rows.push("<tr>")
+                    for cell in cells(lines[i]) { rows.push("<td>${inline(mut book, cell)}</td>") }
+                    rows.push("</tr>")
+                }
+                i += 1
+            }
+            out.push("<div class=\"table\" tabindex=\"0\"><table><thead><tr>$head</tr></thead><tbody>$rows</tbody></table></div>")
+        } else if line.starts_with("- ") {
+            let items = ""
+            while i < lines.len() && lines[i].starts_with("- ") {
+                items.push("<li>${inline(mut book, lines[i][2..])}</li>")
+                i += 1
+            }
+            out.push("<ul>$items</ul>")
+        } else if line.starts_with("1. ") {
+            let items = ""
+            while i < lines.len() {
+                let .Some(item) = numbered(lines[i]) else { break }
+                items.push("<li>${inline(mut book, item)}</li>")
+                i += 1
+            }
+            out.push("<ol>$items</ol>")
+        } else if line.starts_with("#") || line.starts_with("* ") || line.starts_with(" ") || line.starts_with("\t") || numbered(line) is .Some(_) {
+            fail Problem { why: "no support for this line in a page: '$line'" }
+        } else if line.starts_with("> ") {
+            out.push("<p class=\"note\">${inline(mut book, line[2..])}</p>")
+            i += 1
+        } else {
+            let block: Vec<str> = []
+            while i < lines.len() && !lines[i].trim().is_empty() { block.push(lines[i].clone()); i += 1 }
+            let joined = std.text.join(block, "\n")
+            out.push(if joined.starts_with("<") { joined } else { "<p>${inline(mut book, joined)}</p>" })
+        }
+    }
+    Rendered { html: std.text.join(out, "\n"), toc, anchors }
+}
+
+/// A section as plain text, for the search index: its first three paragraphs on one line.
+pub fn plain(text: str) -> str {
+    let kept: Vec<str> = []
+    for raw in links(text, { label, _ => label.clone() }).lines() {
+        let line = raw.clone()
+        if line.starts_with("- ") || line.starts_with("> ") { line = line[2..].clone() }
+        else if line.len() > 1 && line.starts_with("|") && line.replace("|", "").replace("-", "").is_empty() { line = "" }
+        kept.push(line.replace("`", "").replace("*", "").replace("|", ""))
+    }
+    let words: Vec<str> = []
+    let paragraphs = std.text.join(kept, "\n").split("\n\n")
+    for i in 0..std.num.min<u64>(paragraphs.len(), 3) {
+        for word in paragraphs[i].split_whitespace() { words.push(word.clone()) }
+    }
+    std.text.join(words, " ")
+}

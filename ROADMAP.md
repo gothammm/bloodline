@@ -169,7 +169,7 @@ Because our packages have no special access, anybody can write one that works ju
   - Secrets are `Redacted`, so a log line cannot show one by accident.
   - Bloodline's own parts read the usual names, such as `DATABASE_URL`, `GOOGLE_CLIENT_ID` and `GITHUB_CLIENT_ID`.
   - New projects get a `.env.example` to commit, and a `.gitignore` that keeps `.env` out of git. The static file server already refuses to send it.
-- **Benchmarks in CI** (done: `scripts/speed.py`). A change fails if a benchmark allocates more often or takes over 10% longer than in the version before. Both versions run in turns on the same runner.
+- **Benchmarks in CI** (done: `tools/speed`). A change fails if a benchmark allocates more often or takes over 10% longer than in the version before. Both versions run in turns on the same runner.
 
 **Done when**, on Linux:
 - eight cores serve at least 5 times what one does
@@ -328,10 +328,7 @@ With `Memory`, a message does not leave its process. An app that needs its messa
 - A dashboard for jobs, events, pools and slow queries.
 - MySQL.
 - One real app in production use, with what it teaches fed back into the framework.
-- **Tooling in Blood.** The goal is a repository without Python. To port, in this order:
-  1. `docs/build.py`, which builds the documentation, on Blood's `md`, `html` and `syntax` packages. The pages it builds have to stay the same.
-  2. `scripts/speed.py`, which compares the benchmarks of two commits in CI.
-  3. The SQLite check inside `scripts/database.sh`, as a mode of `tests/db`.
+- **Tooling in Blood** (done: `tools/docs` and `tools/speed`). The repository has no Python any more. Building the documentation, comparing benchmarks and the leak test are Blood programs.
 - **A shared package for tools** (later): a repository of its own with small Blood packages that all projects install with `blood pkg`. Bloodline, Bloodwork and Scrawl each have their own code to start, watch and stop other programs, so that comes first. The documentation builder could follow, once a second project needs it.
 
 ## How it gets battle-tested

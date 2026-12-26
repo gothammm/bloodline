@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{name}}</title>
+<meta name="description" content="{{description}}">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script src="/site.js"></script>
+</head>
+<body class="{{class}}">
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar">
+<a class="brand" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3v9a7 7 0 0 0 14 0V3"/><circle cx="12" cy="19" r="2.5"/></svg>Bloodline</a>
+<div class="search"><input id="search" type="search" placeholder="Search" aria-label="Search the docs" aria-keyshortcuts="/" autocomplete="off"><ol id="results" hidden></ol></div>
+<button id="theme" type="button">Theme</button>
+<button id="menu" type="button" popovertarget="nav">Menu</button>
+</header>
+<div class="frame">
+<nav class="side" id="nav" popover aria-label="Documentation">{{nav}}</nav>
+<main id="main">
+<h1>{{title}}</h1>
+<p class="lead">{{lead}}</p>
+{{body}}
+{{pager}}
+</main>
+{{aside}}
+</div>
+</body>
+</html>

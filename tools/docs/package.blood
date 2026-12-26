@@ -1,0 +1,6 @@
+/// Builds the documentation: `docs/pages/*.md` becomes `docs/site/`.
+Package {
+    name: "docsite"
+    version: "0.3.0"
+    entry: "docsite.main"
+}

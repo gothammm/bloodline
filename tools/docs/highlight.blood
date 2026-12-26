@@ -1,0 +1,112 @@
+/// Marks up code samples. It knows as much of each language as the samples need.
+namespace docsite
+
+pub fn escape(text: view str) -> str { escaped(text, true) }
+
+/// For text between tags, where quotes are harmless.
+pub fn escape_text(text: view str) -> str { escaped(text, false) }
+
+priv fn escaped(text: view str, quotes: bool) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..text.len() {
+        let entity = match text.byte(i) {
+            38 => "&amp;"
+            60 => "&lt;"
+            62 => "&gt;"
+            34 if quotes => "&quot;"
+            39 if quotes => "&#x27;"
+            _ => continue
+        }
+        out.push(text[from..i])
+        out.push(entity)
+        from = i + 1
+    }
+    out.push(text[from..])
+    out
+}
+
+priv fn keywords(lang: str) -> str {
+    match lang {
+        "blood" => " namespace pub priv fn struct enum service layer bundle const let if else match for in while loop return fail catch try move mut view provide needs fails test assert defer fork scope is from true false break continue "
+        "ts" => " export function return const async await if throw new true false undefined "
+        "js" => " await const return true false "
+        "sh" => " export curl blood "
+        _ => ""
+    }
+}
+
+priv fn is_digit(b: u8) -> bool { b >= 48 && b <= 57 }
+priv fn is_lower(b: u8) -> bool { b >= 97 && b <= 122 }
+priv fn is_upper(b: u8) -> bool { b >= 65 && b <= 90 }
+priv fn is_word(b: u8) -> bool { is_digit(b) || is_lower(b) || is_upper(b) || b == 95 }
+
+/// The end of a string that starts at `at`, or `None` if this is not a string in `lang`.
+priv fn string_end(code: str, lang: str, at: u64) -> Option<u64> {
+    let quote = code.byte(at)
+    let known = quote == 34 || (quote == 96 && (lang == "ts" || lang == "js")) || (quote == 39 && lang == "sh")
+    if !known { return .None }
+    let i = at + 1
+    while i < code.len() {
+        let b = code.byte(i)
+        if b == quote { return .Some(i + 1) }
+        if b == 92 && (lang == "blood" || lang == "json") { i += 1 }
+        if b == 10 && quote == 34 && (lang == "ts" || lang == "js") { return .None }
+        i += 1
+    }
+    .None
+}
+
+priv fn line_end(code: str, at: u64) -> u64 { std.text.find_from(code, "\n", at) ?? code.len() }
+
+/// The class of a whole word. `after_dot` is for names of fields, which are no keywords.
+priv fn word_class(word: str, lang: str, after_dot: bool) -> str {
+    let digits = true
+    let lower = true
+    for i in 0..word.len() {
+        let b = word.byte(i)
+        if !is_digit(b) && !(lang == "blood" && b == 95) { digits = false }
+        if !is_lower(b) { lower = false }
+    }
+    let first = word.byte(0)
+    if is_digit(first) { return if digits && lang != "sh" { "n" } else { "" } }
+    if lang == "blood" && is_upper(first) { return "t" }
+    if (lang == "blood" && after_dot) || (lang == "sh" && !lower) { return "" }
+    if keywords(lang).contains(" $word ") { "k" } else { "" }
+}
+
+pub fn highlight(code: str, lang: str) -> str {
+    if !(lang is "blood" | "ts" | "js" | "sh" | "json") { return escape(code) }
+    let out = ""
+    let at: u64 = 0
+    let plain: u64 = 0 // where text without a class starts
+    while at < code.len() {
+        let b = code.byte(at)
+        let class = ""
+        let end = at + 1
+        if lang == "sh" && b == 35 && (at == 0 || code.byte(at - 1) == 10) {
+            class = "c"
+            end = line_end(code, at)
+        } else if lang != "sh" && lang != "json" && std.text.matches_at(code, at, "//") {
+            class = "c"
+            end = line_end(code, at)
+        } else if string_end(code, lang, at) is .Some(close) {
+            class = "s"
+            end = close
+        } else if lang == "blood" && b == 64 {
+            while end < code.len() && (is_word(code.byte(end)) || code.byte(end) == 46) { end += 1 }
+            if end > at + 1 { class = "a" }
+        } else if is_word(b) {
+            while end < code.len() && is_word(code.byte(end)) { end += 1 }
+            class = word_class(code[at..end], lang, at > 0 && code.byte(at - 1) == 46)
+        }
+        if class != "" {
+            out.push(escape(code[plain..at]))
+            out.push("<span class=\"$class\">${escape(code[at..end])}</span>")
+            plain = end
+        }
+        at = end
+    }
+    out.push(escape(code[plain..]))
+    out
+}
