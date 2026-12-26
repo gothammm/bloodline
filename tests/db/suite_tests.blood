@@ -1,0 +1,131 @@
+namespace dbtrial
+
+/// A database that fails as told, and counts its calls.
+priv service Script {
+    fn next() -> Option<sql.Error>
+    fn calls() -> u64
+    fn plan(count: u64, e: sql.Error)
+}
+
+priv layer ScriptMem: Script {
+    let left: std.cell.Cell<u64> = std.cell.Cell.new(0u64)
+    let made: std.cell.Cell<u64> = std.cell.Cell.new(0u64)
+    let what: std.cell.Cell<sql.Error> = std.cell.Cell.new(sql.Error.Connection)
+    fn next() -> Option<sql.Error> {
+        made.set(made.get() + 1)
+        if left.get() == 0 { return .None }
+        left.set(left.get() - 1)
+        .Some(what.get())
+    }
+    fn calls() -> u64 { made.get() }
+    fn plan(count: u64, e: sql.Error) { left.set(count); what.set(e); made.set(0) }
+}
+
+priv layer Flaky: sql.Db needs { Script } {
+    fn dialect() -> sql.Dialect { .Sqlite }
+    fn run(_tx: sql.TxScope, _kind: sql.BatchKind, _s: str, _params: [sql.Val], _id: u64) -> sql.BatchOut fails { sql.Error } {
+        if Script.next() is .Some(e) { fail e }
+        .Exec { changes: 1 }
+    }
+    fn exec_script(_s: str) fails { sql.Error } { if Script.next() is .Some(e) { fail e } }
+    fn begin(_mode: sql.TxMode) -> u64 fails { sql.Error } { if Script.next() is .Some(e) { fail e }; 7 }
+    fn commit(_id: u64) fails { sql.Error } { if Script.next() is .Some(e) { fail e } }
+    fn rollback(_id: u64) fails { sql.Error } {}
+}
+
+/// Whether a call succeeded, and how often the database was asked.
+priv fn call(tx: sql.TxScope, kind: sql.BatchKind, s: str = "select 1") -> (bool, u64) needs { sql.Db, Script } {
+    let before = Script.calls()
+    let ok = (try sql.Db.run(tx, kind, s, [], 0)) is .Ok(_)
+    (ok, Script.calls() - before)
+}
+
+test "migrations work on SQLite" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } { assert migrations()? == "" }
+}
+
+test "a lost connection is hidden for reads and new transactions, and for nothing else" {
+    provide { std.sys.Clock.Live, ScriptMem, Flaky, bl.db.Breaker.Live(bl.db.BreakerOptions { failures: 100 }), bl.db.Guard } {
+        Script.plan(2, .Connection)
+        assert call(.Auto, .Query) == (true, 3)
+        Script.plan(3, .Connection)
+        assert call(.Auto, .Query) == (false, 3)
+        Script.plan(1, .Connection)
+        assert call(.Auto, .Exec) == (false, 1)
+        Script.plan(1, .Connection)
+        assert call(.Auto, .Returning) == (false, 1)
+        for write in ["INSERT INTO t VALUES (1) RETURNING id", "WITH x AS (DELETE FROM t RETURNING id) SELECT id FROM x", "selective", "SELECT", "séléct 1", ""] {
+            Script.plan(1, .Connection)
+            assert call(.Auto, .Query, write) == (false, 1)
+        }
+        for read in ["SELECT 1", "\n  Select\n1"] {
+            Script.plan(1, .Connection)
+            assert call(.Auto, .Query, read) == (true, 2)
+        }
+        Script.plan(1, .Connection)
+        assert call(.In(7), .Query) == (false, 1)
+        Script.plan(1, .Timeout)
+        assert call(.Auto, .Query) == (false, 1)
+        Script.plan(1, .Constraint)
+        assert call(.Auto, .Query) == (false, 1)
+        Script.plan(2, .Connection)
+        assert sql.Db.begin(.Deferred)? == 7
+        Script.plan(1, .Connection)
+        assert (try sql.Db.commit(7)) is .Err(_)
+        assert Script.calls() == 1
+    }
+}
+
+test "the breaker opens after failures in a row, lets one call through after a pause, and closes" {
+    provide { std.sys.Clock.Live, ScriptMem, Flaky, bl.db.Breaker.Live(bl.db.BreakerOptions { failures: 3, pause_ms: 50 }), bl.db.Guard } {
+        Script.plan(2, .Timeout)
+        let _ = call(.Auto, .Exec)
+        let _ = call(.Auto, .Exec)
+        assert call(.Auto, .Exec) == (true, 1) // a success starts the count again
+        Script.plan(4, .Timeout)
+        for _ in 0..3 { assert call(.Auto, .Exec) == (false, 1) }
+        assert bl.db.Breaker.is_open()
+        assert call(.Auto, .Query) == (false, 0)
+        assert (try sql.Db.begin(.Deferred)) is .Err(_)
+        assert Script.calls() == 3
+        let flag = std.sync.WaitFlag.new()
+        let _ = flag.wait_timeout(60_000_000)
+        assert call(.Auto, .Exec) == (false, 1) // still down
+        assert call(.Auto, .Exec) == (false, 0)
+        let _ = flag.wait_timeout(60_000_000)
+        assert call(.Auto, .Exec) == (true, 1)
+        assert !bl.db.Breaker.is_open()
+        assert call(.Auto, .Exec) == (true, 1)
+    }
+}
+
+test "an error in the statement does not open the breaker" {
+    provide { std.sys.Clock.Live, ScriptMem, Flaky, bl.db.Breaker.Live(bl.db.BreakerOptions { failures: 1 }), bl.db.Guard } {
+        Script.plan(1, .UniqueViolation)
+        assert call(.Auto, .Exec) == (false, 1)
+        assert !bl.db.Breaker.is_open()
+    }
+}
+
+test "batches and scripts are not repeated, and count for the breaker" {
+    let ops = [sql.BatchOp { kind: .Query, sql: "SELECT 1", params: [] }]
+    provide { std.sys.Clock.Live, ScriptMem, Flaky, bl.db.Breaker.Live(bl.db.BreakerOptions { failures: 2 }), bl.db.Guard } {
+        Script.plan(1, .Connection)
+        assert (try sql.Db.run_batch(.Auto, ops)) is .Err(_)
+        assert Script.calls() == 1
+        assert sql.Db.run_batch(.Auto, ops)?.len() == 1
+        Script.plan(2, .Connection)
+        assert (try sql.Db.exec_script("x")) is .Err(_)
+        assert Script.calls() == 1
+        assert (try sql.Db.run_batch(.Auto, ops)) is .Err(_)
+        assert bl.db.Breaker.is_open()
+        assert (try sql.Db.exec_script("x")) is .Err(_)
+        assert (try sql.Db.run_batch(.Auto, ops)) is .Err(_)
+        assert Script.calls() == 2
+        // A transaction that is already open goes on, because its connection may be fine.
+        assert sql.Db.run_batch(.In(7), ops)?.len() == 1
+        assert !bl.db.Breaker.is_open()
+        sql.Db.exec_script("x")?
+        sql.Db.commit(7)?
+    }
+}

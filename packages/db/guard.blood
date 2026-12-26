@@ -1,0 +1,127 @@
+/// Keeps an application responsive while its database is down, and hides short interruptions.
+namespace bl.db
+
+/// Remembers whether the database answers. Provide one per process, next to the connection pool, so
+/// that all requests share it.
+pub shareable service Breaker {
+    /// Whether calls are refused because the database does not answer.
+    fn is_open() -> bool
+    /// Asks for permission to call the database.
+    fn enter() -> bool
+    /// Reports how a call ended.
+    fn record(failure: Option<sql.Error>)
+}
+
+@derive(Copy)
+pub struct BreakerOptions {
+    /// How many calls in a row have to fail before the breaker opens.
+    pub failures: u64 = 5
+    /// While it is open, one call is let through this often, in milliseconds.
+    pub pause_ms: u64 = 1_000
+}
+
+priv fn BreakerOptions.limit(options: BreakerOptions) -> u64 { std.num.max(options.failures, 1) }
+
+priv fn BreakerOptions.pause_ns(options: BreakerOptions) -> u64 { std.u64.saturating_mul(options.pause_ms, 1_000_000) }
+
+pub layer Breaker.Live(options: BreakerOptions): Breaker needs { std.sys.Clock } {
+    // Failures since the last success.
+    let failures: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    // When the next call may try the database again. It only matters once there are enough failures.
+    let retry_at: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+
+    fn is_open() -> bool { failures.load(std.sync.Ordering.Acquire) >= options.limit() }
+
+    fn enter() -> bool {
+        if failures.load(std.sync.Ordering.Acquire) < options.limit() { return true }
+        let now = std.sys.Clock.now()
+        let due = retry_at.load(std.sync.Ordering.Acquire)
+        if now < due { return false }
+        // Of all calls that arrive after a pause, only the one that moves the time gets through.
+        let next = std.u64.saturating_add(now, options.pause_ns())
+        let (_, won) = retry_at.compare_exchange(due, next, std.sync.Ordering.AcqRel, std.sync.Ordering.Acquire)
+        won
+    }
+
+    fn record(failure: Option<sql.Error>) {
+        // Any answer is a success, including one that refuses the statement.
+        let down = if failure is .Some(e) { e is .Connection | .Timeout } else { false }
+        let before = failures.load(std.sync.Ordering.Acquire)
+        if !down {
+            if before != 0 { failures.store(0, std.sync.Ordering.Release) }
+            return
+        }
+        if before + 1 >= options.limit() { retry_at.store(std.u64.saturating_add(std.sys.Clock.now(), options.pause_ns()), std.sync.Ordering.Release) }
+        let _ = failures.fetch_add(1, std.sync.Ordering.AcqRel)
+    }
+}
+
+/// How often a read is tried in total, when its connection turns out to be broken.
+priv const TRIES: u64 = 3
+
+/// `sql.query_one` and its variants also run an `INSERT .. RETURNING`, and a `WITH` can contain one.
+priv fn is_select(s: str) -> bool {
+    let text = s.trim()
+    if text.len() < 7 { return false }
+    let after = text.byte(6)
+    if after != 32 && after != 9 && after != 10 && after != 13 { return false }
+    std.text.eq_ignore_ascii_case(text[0..6], "select")
+}
+
+/// Wraps any `sql.Db`:
+///   - fails at once with `sql.Error.Connection` while the breaker is open
+///   - repeats a read, or the start of a transaction, if the connection was lost
+///
+/// A write is never repeated, because it may have been applied before the connection was lost. A
+/// read is a statement outside a transaction that starts with `SELECT` and is not run with
+/// `sql.exec`, so use that for a `SELECT` that calls a function with side effects.
+pub layer Guard: sql.Db needs { sql.Db, Breaker } {
+    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        let alone = tx is .Auto
+        if alone && !Breaker.enter() { fail .Connection }
+        let tries = if alone && kind is .Query && is_select(s) { TRIES } else { 1 }
+        loop {
+            tries -= 1
+            match (try sql.Db.run(tx, kind, s, params, stmt_id)) {
+                .Ok(out) => { Breaker.record(.None); return out }
+                .Err(e) => { Breaker.record(.Some(e)); if tries == 0 || !(e is .Connection) { fail e } }
+            }
+        }
+    }
+
+    fn run_batch(tx: sql.TxScope, ops: [sql.BatchOp]) -> Vec<sql.BatchOut> fails { sql.Error } {
+        if tx is .Auto && !Breaker.enter() { fail .Connection }
+        match (try sql.Db.run_batch(tx, ops)) {
+            .Ok(out) => { Breaker.record(.None); out }
+            .Err(e) => { Breaker.record(.Some(e)); fail e }
+        }
+    }
+
+    fn exec_script(s: str) fails { sql.Error } {
+        if !Breaker.enter() { fail .Connection }
+        match (try sql.Db.exec_script(s)) {
+            .Ok(_) => Breaker.record(.None)
+            .Err(e) => { Breaker.record(.Some(e)); fail e }
+        }
+    }
+
+    fn begin(mode: sql.TxMode) -> u64 fails { sql.Error } {
+        if !Breaker.enter() { fail .Connection }
+        let tries = TRIES
+        loop {
+            tries -= 1
+            match (try sql.Db.begin(mode)) {
+                .Ok(id) => { Breaker.record(.None); return id }
+                .Err(e) => { Breaker.record(.Some(e)); if tries == 0 || !(e is .Connection) { fail e } }
+            }
+        }
+    }
+
+    fn commit(tx_id: u64) fails { sql.Error } {
+        match (try sql.Db.commit(tx_id)) {
+            .Ok(_) => Breaker.record(.None)
+            .Err(e) => { Breaker.record(.Some(e)); fail e }
+        }
+    }
+    ..
+}

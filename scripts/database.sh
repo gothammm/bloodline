@@ -1,0 +1,50 @@
+#!/bin/bash
+# Checks bl.db with a PostgreSQL of its own that hangs, stops and restarts.
+#   scripts/database.sh <the built dbtrial.main> [port]
+set -eu
+app=$1 port=${2:-5490}
+bin=$(pg_config --bindir 2>/dev/null || true)
+[ -x "$bin/initdb" ] || bin=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)
+while (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do port=$((port + 1)); done
+tmp=$(mktemp -d)
+url="postgres://postgres@127.0.0.1:$port/postgres?sslmode=disable"
+
+server() { "$bin/pg_ctl" -D "$tmp/data" -l "$tmp/server.log" -w "$@" >/dev/null; }
+# Every process of the server: the first one and its children.
+each() { local main; main=$(head -1 "$tmp/data/postmaster.pid"); kill "-$1" "$main" $(pgrep -P "$main"); }
+stopped=
+trap '[ -z "$stopped" ] || each CONT; server -m immediate stop || true; rm -rf "$tmp"' EXIT
+fail() { echo "FAILED: $1"; cat "$tmp"/*.out; tail -20 "$tmp/server.log"; exit 1; }
+longest() { sed -n 's/^longest: //p' "$1"; }
+
+"$bin/initdb" -D "$tmp/data" -U postgres -A trust >/dev/null
+printf "port = %s\nlisten_addresses = '127.0.0.1'\nunix_socket_directories = ''\nfsync = off\n" "$port" >> "$tmp/data/postgresql.conf"
+server start
+
+[ "$("$app" "$url" suite 2>&1 | tee "$tmp/suite.out")" = "suite: " ] || fail "the suite for every database"
+echo "ok: migrations"
+
+# One process migrates, and the others wait for it.
+jobs_=()
+for i in 1 2 3 4; do "$app" "$url" migrate > "$tmp/race$i.out" 2>&1 & jobs_+=($!); done
+for job in "${jobs_[@]}"; do wait "$job" || fail "four processes that migrate at once"; done
+[ "$(sort -n "$tmp"/race*.out | tr '\n' ' ')" = "0 0 0 20 " ] || fail "four processes that migrate at once"
+echo "ok: four processes migrate at once"
+
+# The server accepts connections and takes queries, but never answers.
+"$app" "$url" watch 5 > "$tmp/hang.out" 2>&1 & watch=$!
+sleep 1; stopped=1; each STOP; sleep 2; each CONT; stopped=
+wait "$watch" || fail "a server that hangs"
+grep -q 'Timeout' "$tmp/hang.out" && grep -q 'Connection' "$tmp/hang.out" || fail "a server that hangs: no timeout, or the breaker stayed closed"
+[ "$(grep -v longest "$tmp/hang.out" | tail -1 | cut -d: -f2)" = " ok ok ok ok" ] || fail "a server that hung: no recovery"
+[ "$(longest "$tmp/hang.out")" -lt 800 ] || fail "a server that hangs: longer than the deadline of 500 ms"
+echo "ok: a server that hangs, longest request $(longest "$tmp/hang.out") ms"
+
+# Every open connection breaks, and for a while there is nothing to connect to.
+"$app" "$url" watch 6 > "$tmp/stop.out" 2>&1 & watch=$!
+sleep 1; server -m immediate stop; sleep 1; server start
+wait "$watch" || fail "a server that stops"
+[ "$(grep -v longest "$tmp/stop.out" | tail -1 | cut -d: -f2)" = " ok ok ok ok" ] || fail "a server that restarted: no recovery"
+[ "$(longest "$tmp/stop.out")" -lt 800 ] || fail "a server that stops: longer than the deadline"
+echo "ok: a server that stops and starts"
+[ -z "${SHOW:-}" ] || cat "$tmp/hang.out" "$tmp/stop.out"

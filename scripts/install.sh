@@ -35,6 +35,8 @@ Package {
         Dep { name: "bl", $(from_repo core), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.server", $(from_repo server), caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.settings", $(from_repo settings), caps: [.Env, .Fs, .Stdio] }
+        Dep { name: "bl.db", $(from_repo db), caps: [.Clock, .Net] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
     ]
@@ -58,6 +60,7 @@ pub layer App: bl.Web { fn respond(_req: bl.Req) -> bl.Resp { bl.Resp.text(200, 
 
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict, config.Error } {
     let settings = bl.settings.load<Settings>()?
+    provide { bl.db.Breaker.Live(bl.db.BreakerOptions {}) } { assert !bl.db.Breaker.is_open() }
     provide { bl.Log.Stderr, App } { bl.server.serve(settings.port)? }
 }
 END

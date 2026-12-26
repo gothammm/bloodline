@@ -183,14 +183,14 @@ your code  ->  sql.Db  ->  bl.db (deadlines, retries, breaker, metrics)  ->  ada
 
 An adapter provides `sql.Db`, and a small service with `ping`, `stats` and `maintain`.
 
-- **Never hang.** Waiting for a connection has a limit, no longer than the request's deadline. Past it: 503.
-- **Recover alone.** A circuit breaker stops calling a database that is down, tries one call now and then, and reports to `/readyz`.
-- **Retry only what is safe.** Reads, and transactions marked as repeatable, with backoff, jitter and a retry budget. Never a write whose commit may have gone through.
+- **Never hang** (done: `bl.db.DeadlinePoll` and `DeadlineNet`). Blood's client waits for an answer without a limit, so a frozen connection froze the request too. The two layers end every network wait of a request at its deadline, for any client. With all processes of PostgreSQL stopped, no request took longer than 502 ms with a deadline of 500. Waiting for a free connection still has a limit of its own.
+- **Recover alone** (done: `bl.db.Breaker`). A circuit breaker stops calling a database that is down, and tries one call now and then. It does not report to `/readyz`: all instances share the database, and would be taken out of service together.
+- **Retry only what is safe** (done: `bl.db.Guard`). Reads and the start of a transaction, when the connection was lost. Never a write whose commit may have gone through. The breaker keeps retries from piling up.
 - **Look after connections in the background.** Close old ones at slightly different times, so they do not all reconnect at once. Keep the minimum ready. Ping idle ones.
 - **Find mistakes.** Log a connection that is held too long, slow queries, and the number of queries per request, which exposes N+1 loops.
 - **Count connections across processes.** The limit is per app, divided among the server processes. Ten processes with ten connections each already reach PostgreSQL's default of 100.
 - **SQLite as a serious choice.** One writer, many readers, WAL, and sensible settings by default.
-- **Migrations** for each package on its own, run by one process at a time.
+- **Migrations** for each package on its own, run by one process at a time (done: `bl.db.migrate`).
 - **Tests** that run each test in a transaction and roll it back.
 
 PostgreSQL and SQLite come first. MySQL needs a wire protocol client that Blood does not have, so it waits for stage 7.

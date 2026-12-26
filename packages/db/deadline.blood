@@ -1,0 +1,53 @@
+/// Limits how long one request can wait for the network. A database client that waits for an answer
+/// has no limit of its own, so without this a connection that hangs would hang the request too.
+///
+///   provide {
+///       bl.db.DeadlinePoll(bl.db.after_ms(2_000)), bl.db.DeadlineNet, sql.pg.Pooled(pool), App
+///   } { bl.Web.respond(req) }
+///
+/// Past the deadline every wait fails, which `sql.Db` reports as `sql.Error.Timeout`.
+namespace bl.db
+
+/// The deadline that is `ms` milliseconds from now.
+pub fn after_ms(ms: u64) -> u64 needs { std.sys.Clock } {
+    std.u64.saturating_add(std.sys.Clock.now(), std.u64.saturating_mul(ms, 1_000_000))
+}
+
+/// Ends every wait at `at_ns`, from `after_ms`.
+pub layer DeadlinePoll(at_ns: u64): std.sys.Poll needs { std.sys.Poll, std.sys.Clock } {
+    fn wait(mut p: std.sys.Poller, mut out: Vec<std.sys.PollEvent>, timeout_ns: Option<u64>) -> u64 fails { std.sys.IoError } {
+        let left = at_ns.saturating_sub(std.sys.Clock.now())
+        // A shorter limit of the client's own is for the client to handle.
+        if timeout_ns is .Some(own) { if own <= left { return std.sys.Poll.wait(mut p, mut out, timeout_ns)? } }
+        let n = std.sys.Poll.wait(mut p, mut out, .Some(left))?
+        if n == 0 && std.sys.Clock.now() >= at_ns { fail std.sys.io(.TimedOut, "deadline") }
+        n
+    }
+    ..
+}
+
+/// Makes blocking reads wait in `std.sys.Poll`, where `DeadlinePoll` can end them.
+pub layer DeadlineNet: std.sys.Net needs { std.sys.Net, std.sys.Poll } {
+    // A client that made its socket non-blocking wants an answer at once, not a wait.
+    let nonblocking: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+
+    fn set_nonblocking(fd: std.os.Fd, on: bool) fails { std.sys.IoError } {
+        std.sys.Net.set_nonblocking(fd, on)?
+        nonblocking.store(on, std.sync.Ordering.Release)
+    }
+
+    fn recv_upto(fd: std.os.Fd, mut into: std.bytes.Bytes, max_bytes: u64) -> u64 fails { std.sys.IoError } {
+        if !nonblocking.load(std.sync.Ordering.Acquire) && std.sys.Net.readable(fd)? == 0 { wait_readable(fd)? }
+        std.sys.Net.recv_upto(fd, mut into, max_bytes)?
+    }
+    ..
+}
+
+priv fn wait_readable(fd: std.os.Fd) needs { std.sys.Poll } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poller) ?? () }
+    std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    let events: Vec<std.sys.PollEvent> = []
+    // A signal can end a wait early, without an event.
+    while std.sys.Poll.wait(mut poller, mut events, .None)? == 0 {}
+}

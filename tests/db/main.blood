@@ -1,0 +1,60 @@
+/// dbtrial <url> migrate            migrates, and prints how many migrations ran
+/// dbtrial <url> suite              what must hold on every database
+/// dbtrial <url> watch <seconds>    asks 4 times at once, over and over, and prints each answer that changes
+namespace dbtrial
+
+priv const LIMIT_MS: u64 = 500
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }
+
+priv fn nap(ms: u64) {
+    let flag = std.sync.WaitFlag.new()
+    let _ = flag.wait_timeout(ms * 1_000_000)
+}
+
+/// One query, as one request would run it.
+priv fn ask(pool: sql.pg.Pool, q: str) -> str needs { bl.db.Breaker, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    provide { bl.db.DeadlinePoll(bl.db.after_ms(LIMIT_MS)), bl.db.DeadlineNet, sql.pg.Pooled(pool), bl.db.Guard } {
+        match (try number(q)) { .Ok(_) => "ok", .Err(e) => std.text.show(e) }
+    }
+}
+
+/// Four requests at once, so that several connections are idle when the database goes away.
+priv fn watch(pool: sql.pg.Pool, seconds: u64) needs { bl.db.Breaker, std.tasks.Tasks, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let q = "SELECT 1::bigint AS n FROM pg_sleep(0.005)"
+    let start = std.sys.Clock.now()
+    let last = ""
+    let longest: u64 = 0
+    while std.sys.Clock.now() - start < seconds * 1_000_000_000 {
+        let before = std.sys.Clock.now()
+        let said = scope {
+            let a = fork { ask(pool, q) }
+            let b = fork { ask(pool, q) }
+            let c = fork { ask(pool, q) }
+            let d = ask(pool, q)
+            "${std.tasks.Task.join_ok(move a)} ${std.tasks.Task.join_ok(move b)} ${std.tasks.Task.join_ok(move c)} $d"
+        }
+        longest = std.num.max(longest, (std.sys.Clock.now() - before) / 1_000_000)
+        if said != last { say("${(before - start) / 1_000_000} ms: $said"); last = said }
+        nap(20)
+    }
+    say("longest: $longest")
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error } {
+    let args = std.os.args()
+    let pool = sql.pg.Pool.open_url(args[0])?
+    defer sql.pg.Pool.close(move pool)
+    match args[1] {
+        "migrate" => provide { sql.pg.Pooled(pool) } {
+            let list: Vec<sql.Migration> = []
+            for i in 1i64..21 { list.push(step(i, "CREATE TABLE trial_race_$i (id BIGINT); DO $$$$ BEGIN PERFORM pg_sleep(0.01); END $$$$")) }
+            say("${bl.db.migrate([bl.db.Migrations { owner: "trial_race", list }])?}")
+        }
+        "suite" => provide { sql.pg.Pooled(pool) } { say("suite: ${migrations()?}") }
+        "watch" => provide { std.tasks.PoolTasks, bl.db.Breaker.Live(bl.db.BreakerOptions { pause_ms: 300 }) } {
+            watch(pool, std.num.parse_u64(args[2]) ?? 1)
+        }
+        _ => fail std.sys.io(.Invalid, args[1])
+    }
+}

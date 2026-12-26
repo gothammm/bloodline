@@ -1,0 +1,82 @@
+namespace database
+
+// docs: database-app
+@derive(sql.Row, std.Json)
+struct Note { id: i64, body: str }
+
+pub layer Notes: bl.Web needs { sql.Db } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.recover(try list(req))
+    }
+}
+
+priv fn list(req: bl.Req) -> bl.Resp needs { sql.Db } fails { bl.Fail } {
+    if req.path != "/notes" { fail .NotFound }
+    match (try sql.query_as<Note>("SELECT id, body FROM notes ORDER BY id LIMIT 50", [])) {
+        .Ok(notes) => bl.Resp.json(200, notes)
+        .Err(e) => fail unavailable(e)
+    }
+}
+
+/// A 503 tells the client that trying again can help.
+priv fn unavailable(e: sql.Error) -> bl.Fail {
+    if e is .Connection | .Timeout | .Busy { .ServiceUnavailable } else { .Internal }
+}
+// docs: end
+
+// docs: database-migrations
+priv fn migrations() -> Vec<bl.db.Migrations> {
+    [
+        bl.db.Migrations {
+            owner: "notes"
+            list: [
+                sql.Migration { version: 1, name: "create notes", up: "CREATE TABLE notes (id BIGINT PRIMARY KEY, body TEXT NOT NULL)" }
+            ]
+        }
+    ]
+}
+// docs: end
+
+// docs: database-layer
+pub layer PerRequest(pool: sql.pg.Pool): bl.server.Worker needs {
+    bl.db.Breaker,
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio
+} {
+    fn respond(req: bl.Req) -> bl.Resp {
+        provide {
+            bl.Log.Stderr
+            bl.db.DeadlinePoll(bl.db.after_ms(2_000)), bl.db.DeadlineNet
+            sql.pg.Pooled(pool), bl.db.Guard
+            Notes
+        } {
+            bl.access_log(req) { r => bl.Web.respond(r) }
+        }
+    }
+}
+// docs: end
+
+// docs: database-serve
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error } {
+    let url = std.sys.Env.var("DATABASE_URL") ?? "postgres://postgres@127.0.0.1/postgres"
+    let pool = sql.pg.Pool.open_url(url)?
+    defer sql.pg.Pool.close(move pool)
+
+    provide { sql.pg.Pooled(pool) } { let _ = bl.db.migrate(migrations())? }
+
+    provide { bl.Log.Stderr, std.tasks.PoolTasks, bl.db.Breaker.Live(bl.db.BreakerOptions {}), PerRequest(pool) } {
+        bl.server.serve_workers_on([127, 0, 0, 1], 8080, bl.server.Workers {}, bl.server.Limits {})?
+    }
+}
+// docs: end
+
+// docs: database-test
+test "notes are listed from a migrated database" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory, Notes } {
+        let _ = bl.db.migrate(migrations())?
+        let _ = sql.exec("INSERT INTO notes (id, body) VALUES (1, 'milk')", [])?
+        let resp = bl.Web.respond(bl.Req.get("/notes"))
+        assert resp.status == 200
+        assert resp.body.contains("milk")
+    }
+}
+// docs: end

@@ -1,0 +1,65 @@
+/// Migrations for an application and each of its packages, numbered independently.
+namespace bl.db
+
+/// The migrations of one package. They are recorded in the table `<owner>_migrations`.
+/// Use the owner `schema` for a database that was set up with `sql.migrate`.
+pub struct Migrations {
+    pub owner: str
+    pub list: Vec<sql.Migration>
+}
+
+/// The key of the lock in PostgreSQL, the same in every process. The number has no meaning.
+priv const LOCK: str = "SELECT pg_advisory_xact_lock(5136044189377342561)"
+
+/// Applies what is missing, in the order given, and returns how many migrations ran.
+///
+/// Everything happens in one transaction, so either all of it applies or none. Several processes can
+/// call this at the same time: one of them migrates, and the others wait and find nothing to do.
+pub fn migrate(sets: [Migrations]) -> u64 needs { sql.Db } fails { sql.Error } {
+    for set in sets {
+        if !is_name(set.owner) { fail .Usage }
+    }
+    sql.tx_write() { mut t =>
+        if sql.Db.dialect() is .Postgres { let _ = sql.Db.run(.In(t.id()), .Query, LOCK, [], 0)? }
+        let count: u64 = 0
+        for set in sets { count += migrate_in(t.id(), set)? }
+        count
+    }?
+}
+
+priv fn migrate_in(tx_id: u64, set: Migrations) -> u64 needs { sql.Db } fails { sql.Error } {
+    provide { sql.InTx(tx_id) } { migrate_owner(set)? }
+}
+
+priv fn migrate_owner(set: Migrations) -> u64 needs { sql.Db } fails { sql.Error } {
+    provide { OwnTable(set.owner.clone()) } { sql.migrate(set.list)? }
+}
+
+/// It becomes part of a table name, so nothing in it may need quotes.
+priv fn is_name(owner: str) -> bool {
+    if owner == "" || owner.len() > 40 { return false }
+    for b in std.bytes.of_str(owner) {
+        if (b < 97 || b > 122) && b != 95 { return false } // a to z, and _
+    }
+    true
+}
+
+priv const STARTS: [str; 3] = [
+    "CREATE TABLE IF NOT EXISTS schema_migrations "
+    "SELECT version, checksum FROM schema_migrations "
+    "INSERT INTO schema_migrations "
+]
+
+/// `sql.migrate` always uses the table `schema_migrations`. This gives each owner its own.
+priv layer OwnTable(owner: str): sql.Db needs { sql.Db } {
+    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        for start in STARTS {
+            if s.starts_with(start) {
+                let own = "${start.replace("schema_migrations", "${owner}_migrations")}${s[start.len()..]}"
+                return sql.Db.run(tx, kind, own, params, stmt_id)?
+            }
+        }
+        sql.Db.run(tx, kind, s, params, stmt_id)?
+    }
+    ..
+}

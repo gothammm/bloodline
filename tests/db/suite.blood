@@ -1,0 +1,42 @@
+/// What must hold on every database.
+namespace dbtrial
+
+@derive(sql.Row)
+struct One { n: i64 }
+
+pub fn number(q: str) -> i64 needs { sql.Db } fails { sql.Error } { sql.query_one<One>(q, [])?.n }
+
+priv fn step(version: i64, up: str) -> sql.Migration { sql.Migration { version, name: "step $version", up: up.clone() } }
+
+priv fn both() -> Vec<bl.db.Migrations> {
+    [
+        bl.db.Migrations { owner: "trial_jobs", list: [step(1, "CREATE TABLE trial_jobs (id BIGINT PRIMARY KEY)")] }
+        bl.db.Migrations { owner: "trial_app", list: [step(1, "CREATE TABLE trial_notes (body TEXT); INSERT INTO trial_notes VALUES ('schema_migrations; x')")] }
+    ]
+}
+
+/// Migrates an empty database step by step. Returns what went wrong.
+pub fn migrations() -> str needs { sql.Db } fails { sql.Error } {
+    if bl.db.migrate(both())? != 2 { return "the first run" }
+    if bl.db.migrate(both())? != 0 { return "the second run" }
+    // Two owners can both have a version 1, and what a migration says is not rewritten.
+    if number("SELECT count(*) AS n FROM trial_jobs_migrations")? != 1 { return "a table per owner" }
+    if number("SELECT count(*) AS n FROM trial_notes WHERE body = 'schema_migrations; x'")? != 1 { return "the text of a migration" }
+
+    // The second set fails, so the first one must not stay.
+    let sets = both()
+    sets[0].list.push(step(2, "CREATE TABLE trial_extra (id BIGINT)"))
+    sets[1].list.push(step(2, "CREATE TABLE trial_notes (body TEXT)"))
+    if (try bl.db.migrate(sets)) is .Ok(_) { return "a table that exists" }
+    if (try number("SELECT count(*) AS n FROM trial_extra")) is .Ok(_) { return "nothing stays after a failure" }
+    sets[1].list = [step(1, "CREATE TABLE trial_notes (other TEXT)")]
+    if (try bl.db.migrate(sets)) is .Err(e) { if !(e is .MigrationMismatch { .. }) { return "a changed migration: $e" } } else { return "a changed migration" }
+
+    sets = both()
+    sets[0].list.push(step(2, "CREATE TABLE trial_extra (id BIGINT)"))
+    if bl.db.migrate(sets)? != 1 { return "one more step" }
+    for bad in ["", "Jobs", "a-b", "a b", "x\"y", "a1"] {
+        if (try bl.db.migrate([bl.db.Migrations { owner: bad.clone(), list: [] }])) is .Ok(_) { return "the owner '$bad'" }
+    }
+    ""
+}

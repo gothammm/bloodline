@@ -1,0 +1,58 @@
+namespace dbtrial
+
+/// Reads from a connection whose other side sends `sent` and then nothing, with a deadline of 100 ms.
+/// Returns what arrived or the kind of failure, and how long it took.
+priv fn read(sent: str, reads: u64, nonblocking: bool = false) -> (str, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer { std.sys.Net.close(move listener) ?? () }
+    let ours = std.sys.Net.connect(std.sys.SocketAddr.localhost(std.sys.Net.local_port(listener)?), .None)?
+    defer { std.sys.Net.close(move ours) ?? () }
+    let theirs = std.sys.Net.accept(listener)?
+    defer { std.sys.Net.close(move theirs) ?? () }
+    if sent != "" { std.sys.Net.send(theirs, std.bytes.of_str(sent))? }
+    let into = std.bytes.Bytes.new()
+    let start = now_ms()
+    provide { bl.db.DeadlinePoll(bl.db.after_ms(100)), bl.db.DeadlineNet } {
+        if nonblocking { std.sys.Net.set_nonblocking(ours, true)? }
+        for _ in 0..reads {
+            match (try std.sys.Net.recv_upto(ours, mut into, 100)) {
+                .Ok(_) => {}
+                .Err(e) => return (if e.kind is .TimedOut { "timed out" } else { "other" }, now_ms() - start)
+            }
+        }
+    }
+    (std.text.from_utf8_lossy(into.view_of()), now_ms() - start)
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+test "a read ends at the deadline, and returns at once when there is something" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live } {
+        let (said, took) = read("hello", 1)?
+        assert said == "hello" && took < 50
+        let (why, waited) = read("hello", 2)?
+        assert why == "timed out"
+        assert waited >= 99 && waited < 400
+    }
+}
+
+test "a client that does not want to wait does not wait" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live } {
+        let (why, took) = read("", 1, true)?
+        assert why == "other"
+        assert took < 50
+    }
+}
+
+test "a client's own shorter limit still applies" {
+    provide { std.sys.Poll.Live, std.sys.Clock.Live } {
+        let start = now_ms()
+        provide { bl.db.DeadlinePoll(bl.db.after_ms(2_000)) } {
+            let poller = std.sys.Poll.open()?
+            defer { std.sys.Poll.close(mut poller) ?? () }
+            let events: Vec<std.sys.PollEvent> = []
+            assert std.sys.Poll.wait(mut poller, mut events, .Some(20_000_000))? == 0
+        }
+        assert now_ms() - start < 500
+    }
+}

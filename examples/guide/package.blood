@@ -9,7 +9,9 @@ Package {
         Dep { name: "bl.server", source: .Path { path: "../../packages/server" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.settings", source: .Path { path: "../../packages/settings" }, caps: [.Env, .Fs, .Stdio] }
         Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
+        Dep { name: "bl.db", source: .Path { path: "../../packages/db" }, caps: [.Clock, .Net] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
     ]
 }

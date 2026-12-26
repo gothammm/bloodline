@@ -65,7 +65,7 @@ bl.server.Workers { threads: 16, max_in_flight: 512, queue_timeout_ms: 2_000 }
 
 Rejected requests do not reach your application, so they do not appear in the access log.
 
-> There is no timeout for a handler that is already running. Set one on the database connection.
+> There is no timeout for a handler that is already running. Limit how long it can wait for the network with a [deadline](database#deadlines).
 
 ## When to Use Workers
 

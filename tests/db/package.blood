@@ -1,0 +1,12 @@
+/// Tests `bl.db` against SQLite, and against a PostgreSQL that hangs, stops and restarts.
+Package {
+    name: "dbtrial"
+    entry: "dbtrial.main"
+    version: "0.3.0"
+    deps: [
+        Dep { name: "bl.db", source: .Path { path: "../../packages/db" }, caps: [.Clock, .Net] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}
