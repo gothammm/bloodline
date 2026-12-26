@@ -39,6 +39,7 @@ The status code is sent before the answer is known, so it is `200` unless you se
 ## Limitations
 
 - Promises are kept in the memory of one process. Run the application as a single process.
+- When the server stops, open responses are closed after about a second, even if their promise was not kept. Clients see an incomplete response and have to repeat the request.
 - [Worker threads](workers) do not support late responses and return a `501`.
 - An answer has to be text.
 - An answer that is kept in a request is sent immediately. Expired promises are noticed within a second.

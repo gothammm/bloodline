@@ -27,7 +27,7 @@ To set that header yourself, call `bl.ratelimit.Counter.take(rule, visitor)`. It
 
 `visitor_of` reads the address of the visitor from a header that your reverse proxy sets, such as `x-real-ip`, `cf-connecting-ip` or `x-forwarded-for`:
 
-- If the header contains a list, only the last address counts. The proxy added that one. The others were sent by the visitor.
+- If the header contains a list or occurs more than once, only the last address counts. The proxy added that one. The others were sent by the visitor.
 - IPv6 addresses are shortened to their /64 network, because a single visitor usually has all addresses in it.
 - Without the header, all requests count as the same visitor.
 
@@ -42,12 +42,14 @@ Dep {
     name: "bl.ratelimit"
     source: .Git {
         url: "https://github.com/gothammm/bloodline.git"
-        tag: "v0.4.0"
+        rev: "<commit>"
         path: "packages/ratelimit"
     }
     caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
 }
 ```
+
+> `bl.ratelimit` is not part of a release yet. Until version 0.4, use a commit from the `main` branch.
 
 ## Testing
 

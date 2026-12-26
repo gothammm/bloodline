@@ -69,6 +69,9 @@ priv fn visitor(value: str) -> str { visitor_of(bl.Req.get("/").with_header("x-r
 test "a visitor is known by the address that the proxy added" {
     assert visitor("1.2.3.4") == "1.2.3.4"
     assert visitor("6.6.6.6, 1.2.3.4") == "1.2.3.4"
+    let two = bl.Req.get("/").with_header("x-forwarded-for", "6.6.6.6").with_header("X-Forwarded-For", "1.2.3.4").with_header("accept", "*/*")
+    assert visitor_of(two, "x-forwarded-for") == "1.2.3.4"
+    assert visitor("") == "unknown" && visitor("1.2.3.4,") == "unknown"
     assert visitor_of(bl.Req.get("/"), "x-real-ip") == "unknown"
     assert visitor("x".repeat(500)) == "unknown"
 }

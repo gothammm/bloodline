@@ -46,12 +46,14 @@ Dep {
     name: "bl.mcp"
     source: .Git {
         url: "https://github.com/gothammm/bloodline.git"
-        tag: "v0.4.0"
+        rev: "<commit>"
         path: "packages/mcp"
     }
     caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
 }
 ```
+
+> `bl.mcp` is not part of a release yet. Until version 0.4, use a commit from the `main` branch.
 
 ## Limitations
 

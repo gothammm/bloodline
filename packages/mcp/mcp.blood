@@ -2,7 +2,7 @@
 ///
 ///   "/mcp" => bl.mcp.respond(req, bl.mcp.Server { name: "tasks", version: "1.0.0" }, catalog()?) { event =>
 ///       match event {
-///           .CallTool(call) => .Tool(use_tool(call))
+///           .CallTool { call } => .Tool(use_tool(call))
 ///           _ => .Unknown
 ///       }
 ///   }

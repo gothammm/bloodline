@@ -62,7 +62,7 @@ test "a long answer comes in pieces that do not split a letter" {
             assert Later.keep(id, long)
             let (text, pieces) = whole(id)
             assert text == long
-            assert pieces == 3
+            assert pieces == 5
         }
     }
 }
@@ -73,7 +73,7 @@ test "a slow reader gets the rest, and an abandoned promise is forgotten" {
             let slow = Later.promise("late", 1000)?
             let left = Later.promise("late", 1000)?
             assert Later.keep(slow, "x".repeat(600_000))
-            for _ in 0..2 {
+            for _ in 0..4 {
                 std.sys.Clock.Test.advance(std.time.seconds(50))
                 let _ = Later.promise("late", 1000)?
                 assert Later.collect(slow) is .Piece { .. }

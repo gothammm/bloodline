@@ -75,9 +75,19 @@ pub fn limit(req: bl.Req, rule: Rule, who: str, next: bl.Req -> bl.Resp from { n
 /// address is cut to its first 64 bits, because one visitor has all addresses that begin with them.
 /// Without the header, everybody is the same visitor.
 pub fn visitor_of(req: bl.Req, header: str) -> str {
-    let sent = req.header(header) ?? return "unknown"
-    let addresses = sent.split(",")
-    network_of(addresses[addresses.len() - 1].trim())
+    let addresses = last_line(req, header).split(",")
+    let address = addresses[addresses.len() - 1].trim()
+    if address == "" { "unknown" } else { network_of(address) }
+}
+
+/// Some proxies add a line of their own after the one that the visitor sent, and `req.header` gives the first.
+priv fn last_line(req: bl.Req, header: str) -> str {
+    let last = ""
+    for line in req.raw_headers.split("\n") {
+        let end = std.text.find_byte_in(line, 0, line.len(), ':')
+        if end < line.len() && std.text.eq_ignore_ascii_case(line[0..end], header) { last = line[end + 1..].trim().clone() }
+    }
+    last
 }
 
 priv fn new_limiter(rule: Rule) -> ratelimit.KeyedLimiter<u64> fails { ratelimit.Error } {

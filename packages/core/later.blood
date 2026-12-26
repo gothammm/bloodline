@@ -12,8 +12,9 @@
 /// Other requests are answered in the meantime. Serve the app with `bl.server.serve_later_on`.
 namespace bl
 
-/// How much of an answer is sent at once. `http` gives up a response with a much larger piece.
-priv const PIECE: u64 = 256_000
+/// How much of an answer is sent at once. `http` closes a connection with more than 262,144 bytes waiting, and asks for the
+/// next piece while up to 65,536 of them still are.
+priv const PIECE: u64 = 128_000
 
 /// What there is to send for a promise.
 @derive(Eq, Show)
