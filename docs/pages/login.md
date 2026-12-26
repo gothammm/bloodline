@@ -128,7 +128,7 @@ To add a second provider, a logged-in user submits a form to `/auth/connect/<pro
 ```blood login-page
 ```
 
-- `bl.auth.connections(user.id)?` lists the providers of an account.
+- `bl.auth.providers(config)` lists the configured providers, and `bl.auth.connections(user.id)?` those of an account.
 - `bl.auth.disconnect(user.id, "github")?` removes one. Removing the last fails with a `409`.
 - `bl.auth.find_user(id)?` loads an account, and `bl.auth.delete_user(id)?` deletes it with its connections and sessions.
 

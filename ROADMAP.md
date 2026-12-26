@@ -210,7 +210,7 @@ PostgreSQL and SQLite come first. MySQL needs a wire protocol client that Blood 
 
 ## Stage 3: login
 
-Built as `bl.auth`, with the example `examples/login` and the docs page "Login". Still open: a login with real Google and GitHub credentials, and a security review by somebody other than the author.
+Built as `bl.auth`, with the example `examples/login` and the docs page "Login". A login with a real Google account works over HTTPS (tried on 2026-12-26). Still open: the same with GitHub, and a security review by somebody other than the author.
 
 Single sign-on is part of the framework. An app gives its Google and GitHub keys, and has a working login. It writes no OAuth code, no login routes and no session code.
 

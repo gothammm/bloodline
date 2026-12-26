@@ -102,6 +102,9 @@ pub fn config(url: str, move providers: Vec<Provider>) -> Config fails { std.sys
     Config { url: origin, providers }
 }
 
+/// The providers of this app, in the order given, for a page that lists them.
+pub fn providers(config: Config) -> Vec<Provider> { config.providers.clone() }
+
 priv fn provider_named(config: Config, name: str) -> Option<Provider> {
     for p in config.providers { if p.name == name { return .Some(p.clone()) } }
     .None

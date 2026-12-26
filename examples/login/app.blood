@@ -14,7 +14,7 @@ pub layer App(config: bl.auth.Config): bl.Web needs { bl.auth.Auth, sql.Db, bl.L
 priv fn handle(config: bl.auth.Config, req: bl.Req) -> bl.Resp needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
     match req.path {
         // A page: people who are not logged in are sent to the login page, and back afterwards.
-        "/" => if bl.auth.user(req) is .Some(user) { account(req, user)? } else { bl.auth.to_login(config, req) }
+        "/" => if bl.auth.user(req) is .Some(user) { account(config, req, user)? } else { bl.auth.to_login(config, req) }
         // An API: a 401 without a login.
         "/me" => bl.Resp.json(200, bl.auth.require_user(req)?)
         _ => fail .NotFound
@@ -23,14 +23,15 @@ priv fn handle(config: bl.auth.Config, req: bl.Req) -> bl.Resp needs { sql.Db, s
 // docs: end
 
 // docs: login-page
-priv fn account(req: bl.Req, user: bl.auth.User) -> bl.Resp needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+priv fn account(config: bl.auth.Config, req: bl.Req, user: bl.auth.User) -> bl.Resp needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
     let token = "<input type=\"hidden\" name=\"csrf_token\" value=\"${bl.csrf_token(bl.require_session(req)?)}\">"
     let page = "<!doctype html><title>Account</title><h1>${escape(user.name)}</h1><p>${escape(user.email)}</p><h2>Logins</h2>"
-    for name in ["google", "github"] {
-        let connected = false
-        for c in bl.auth.connections(user.id)? { if c.provider == name { connected = true } }
-        if connected { page.push("<p>$name</p>") } else {
-            page.push("<form method=\"post\" action=\"/auth/connect/$name\">$token<button>Connect $name</button></form>")
+    let connected = bl.auth.connections(user.id)?
+    for p in bl.auth.providers(config) {
+        let mine = false
+        for c in connected { if c.provider == p.name { mine = true } }
+        if mine { page.push("<p>${p.label}</p>") } else {
+            page.push("<form method=\"post\" action=\"/auth/connect/${p.name}\">$token<button>Connect ${p.label}</button></form>")
         }
     }
     page.push("<h2>Devices</h2>")
@@ -55,6 +56,7 @@ test "the account page belongs to who is logged in" {
         let page = bl.Web.respond(bl.auth.as_user(bl.Req.get("/"), ada))
         assert page.status == 200
         assert page.body.contains("<h1>Ada &lt;3</h1>")
+        assert page.body.contains("Connect GitHub") && !page.body.contains("oogle")
     }
 }
 // docs: end

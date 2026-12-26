@@ -11,3 +11,6 @@ sessions/
 *.db-shm
 bloodline.log
 bin/
+.env
+.env.local
+client_secret*.json
