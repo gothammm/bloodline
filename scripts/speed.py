@@ -47,7 +47,8 @@ def main(commit):
         base = pathlib.Path(folder)
         archive = subprocess.run(["git", "archive", commit], cwd=ROOT, check=True, capture_output=True).stdout
         subprocess.run(["tar", "-x", "-C", base], input=archive, check=True)
-        subprocess.run(["blood", "pkg", "fetch"], cwd=base, check=True, capture_output=True)
+        for root in (base, ROOT):
+            subprocess.run(["blood", "pkg", "fetch"], cwd=root, check=True, capture_output=True)
         before, after = {}, {}
         for _ in range(ROUNDS):
             run(base, before)
