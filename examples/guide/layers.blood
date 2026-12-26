@@ -1,5 +1,6 @@
 namespace guide.layers
 
+// docs: failing
 priv fn handle(req: bl.Req) -> bl.Resp fails { bl.Fail } {
     bl.limit_body(req, 1024)?
     if req.path != "/" {
@@ -7,6 +8,7 @@ priv fn handle(req: bl.Req) -> bl.Resp fails { bl.Fail } {
     }
     bl.Resp.text(200, "hi")
 }
+// docs: end
 
 // docs: stack
 pub layer App: bl.Web needs { bl.Sessions, bl.Log, std.sys.Random } {

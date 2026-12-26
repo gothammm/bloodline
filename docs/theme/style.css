@@ -1,20 +1,20 @@
-/* Neutral greys lean cool so the one red reads clearly. Red means "the line": the request path,
-   the current page, links. Nothing else is red. */
+/* The colors of the homepage, `home.css`. Red means "the line": the request path, the current page,
+   links, and the keywords in code. Headings and navigation are mono, running text is not. */
 :root {
   color-scheme: light dark;
-  --page: light-dark(#ffffff, #14161b);
-  --panel: light-dark(#f5f6f8, #1c1f26);
-  --line: light-dark(#dfe2e8, #323743);
-  --text: light-dark(#1b1e25, #e6e8ed);
-  --soft: light-dark(#4f5562, #adb3bf);
-  --red: light-dark(#b81937, #ff7588);
+  --page: light-dark(#ffffff, #0d0d0d);
+  --panel: light-dark(#f4f4f5, #191716);
+  --line: light-dark(#e2e2e2, #302d2b);
+  --text: light-dark(#1a1a1a, #f1efec);
+  --soft: light-dark(#595959, #a6a29c);
+  --red: light-dark(#b8122c, #ff4a5e);
   /* code: keyword, string, type, number */
-  --k: light-dark(#6b3fa8, #c3a3f5);
-  --s: light-dark(#1f6f4a, #8fd3ad);
-  --t: light-dark(#1c5e96, #8fc3f0);
-  --n: light-dark(#8a4a06, #e8b271);
+  --k: var(--red);
+  --s: light-dark(#8a4b00, #e8c07a);
+  --t: var(--text);
+  --n: light-dark(#8a4b00, #e8c07a);
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --bar: 3.75rem;
   --wide: 78rem;
 }
@@ -26,16 +26,16 @@ html { scroll-padding-top: 5.25rem; -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--page); color: var(--text); font: 1.0625rem/1.65 var(--sans); }
 a { color: var(--red); text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
 a:hover { text-decoration-thickness: 2px; }
-:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; border-radius: 4px; }
+:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; border-radius: 0; }
 .skip { position: absolute; left: -99rem; }
 .skip:focus { left: 1rem; top: 0.5rem; z-index: 9; background: var(--page); padding: 0.5rem 1rem; }
 
 /* top bar */
 .bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 0.75rem; height: var(--bar); padding: 0 max(1.5rem, (100% - var(--wide)) / 2); background: var(--page); border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 0.5rem; margin-right: auto; color: var(--text); font-weight: 650; text-decoration: none; }
-.brand svg { width: 1.4rem; fill: none; stroke: var(--red); stroke-width: 2.5; stroke-linecap: round; }
-.brand circle { fill: var(--red); stroke: none; }
-.bar button, .bar input { height: 2.25rem; font: inherit; font-size: 0.9375rem; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 0 0.75rem; }
+.brand svg { width: 9rem; fill: none; stroke: var(--red); stroke-width: 14; stroke-linecap: square; }
+.bar, .side, .toc, .pager, h1, main h2, main h3 { font-family: var(--mono); }
+.bar button, .bar input { height: 2.25rem; font: inherit; font-size: 0.9375rem; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 0; padding: 0 0.75rem; }
 .bar button { cursor: pointer; }
 .bar button:hover, .bar input:hover { border-color: var(--soft); }
 .bar ::-webkit-search-cancel-button { filter: grayscale(1); }
@@ -43,8 +43,8 @@ a:hover { text-decoration-thickness: 2px; }
 .search { position: relative; }
 .search input { width: 15rem; }
 .search input::placeholder { color: var(--soft); opacity: 1; }
-#results { position: absolute; right: 0; top: 2.75rem; width: 28rem; max-height: 70vh; overflow: auto; margin: 0; padding: 0.375rem; list-style: none; background: var(--page); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 28px rgb(0 0 0 / 0.16); }
-#results a { display: block; padding: 0.5rem 0.75rem; border-radius: 5px; color: var(--text); font-size: 1rem; font-weight: 600; text-decoration: none; line-height: 1.4; }
+#results { position: absolute; right: 0; top: 2.75rem; width: 28rem; max-height: 70vh; overflow: auto; margin: 0; padding: 0.375rem; list-style: none; background: var(--page); border: 1px solid var(--line); border-radius: 0; box-shadow: 0 8px 28px rgb(0 0 0 / 0.16); }
+#results a { display: block; padding: 0.5rem 0.75rem; border-radius: 0; color: var(--text); font-size: 1rem; font-weight: 600; text-decoration: none; line-height: 1.4; }
 #results a:hover, #results a:focus { background: var(--panel); }
 #results a:focus-visible { outline-offset: -2px; }
 #results small { display: block; color: var(--soft); font-size: 0.9375rem; font-weight: 400; }
@@ -79,19 +79,19 @@ main ul, main > ol { padding-left: 1.25rem; }
 main li { margin: 0.4rem 0; }
 main li::marker { color: var(--soft); }
 code { font-family: var(--mono); font-size: 0.875em; }
-:not(pre) > code { padding: 0.12em 0.25em; background: var(--panel); border-radius: 4px; overflow-wrap: break-word; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+:not(pre) > code { padding: 0.12em 0.25em; background: var(--panel); border-radius: 0; overflow-wrap: break-word; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 a code { color: inherit; }
 .short { white-space: nowrap; }
-main .note { max-width: none; margin: 1.5rem 0; padding: 0.875rem 1.125rem; border: 1px solid var(--line); border-radius: 8px; }
+main .note { max-width: none; margin: 1.5rem 0; padding: 0.875rem 1.125rem; border: 1px solid var(--line); border-radius: 0; }
 
 /* code: the copy button has its own column, so it never covers a line */
-.code { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; margin: 1.25rem 0 1.75rem; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.code { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; margin: 1.25rem 0 1.75rem; background: var(--panel); border: 1px solid var(--line); border-radius: 0; }
 .code figcaption { grid-area: 1 / 1 / 2 / -1; padding: 0.5rem 5rem 0.5rem 1.125rem; border-bottom: 1px solid var(--line); font: 0.8125rem/1.5 var(--mono); overflow-wrap: anywhere; }
 .code pre { margin: 0; padding: 1rem 1.125rem; overflow-x: auto; font-size: 0.875rem; line-height: 1.6; tab-size: 4; }
 .code figcaption + pre { grid-column: 1 / -1; }
 .code pre code { font-size: inherit; }
-.code pre:focus-visible { outline-offset: -2px; border-radius: 8px; }
-.code button { margin: 0.75rem 0.375rem 0 0; padding: 0.15rem 0.7rem; font: 0.875rem/1.5 var(--sans); color: var(--text); background: none; border: 1px solid transparent; border-radius: 5px; cursor: pointer; }
+.code pre:focus-visible { outline-offset: -2px; border-radius: 0; }
+.code button { margin: 0.75rem 0.375rem 0 0; padding: 0.15rem 0.7rem; font: 0.875rem/1.5 var(--sans); color: var(--text); background: none; border: 1px solid transparent; border-radius: 0; cursor: pointer; }
 .code figcaption ~ button { grid-area: 1 / 2; margin-top: 0.3rem; }
 .code button:hover { border-color: var(--soft); }
 .k { color: var(--k); }
@@ -116,22 +116,19 @@ td:first-child code { white-space: nowrap; }
 .flow::before { content: ""; position: absolute; z-index: 1; inset: 2rem var(--in) 1.5rem; border: var(--w) solid var(--red); border-top: 0; border-radius: 0 0 1.5rem 1.5rem; }
 .flow::after { content: ""; position: absolute; z-index: 1; top: 1.75rem; right: calc(var(--in) + var(--w) / 2 - 0.4375rem); width: 0.875rem; height: 0.75rem; background: var(--red); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .flow ol { display: grid; gap: 0.625rem; margin: 0; padding: 0.875rem 0 1.75rem; list-style: none; }
-.flow li { position: relative; display: grid; grid-template-columns: 1fr auto 1fr; gap: 1.25rem; align-items: center; min-height: 3rem; margin: 0; padding: 0.5rem calc(var(--in) + 1.25rem); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.flow li { position: relative; display: grid; grid-template-columns: 1fr auto 1fr; gap: 1.25rem; align-items: center; min-height: 3rem; margin: 0; padding: 0.5rem calc(var(--in) + 1.25rem); background: var(--panel); border: 1px solid var(--line); border-radius: 0; }
 .flow li b { grid-area: 1 / 2; font: 600 0.9375rem/1.5 var(--mono); }
 .flow li span { grid-area: 1 / 1; }
 .flow li span + span { grid-area: 1 / 3; text-align: right; }
 .flow li span:not(:empty)::before { content: ""; position: absolute; z-index: 2; top: 50%; left: calc(var(--in) + var(--w) / 2 - 1px); width: 0.8125rem; height: 0.8125rem; translate: -50% -50%; background: var(--page); border: var(--w) solid var(--red); border-radius: 50%; }
 .flow li span + span:not(:empty)::before { left: auto; right: calc(var(--in) + var(--w) / 2 - 1px); translate: 50% -50%; }
-main .flow-turn { position: relative; z-index: 2; width: fit-content; height: 3rem; margin: 0 auto; padding: 0 1.25rem; line-height: calc(3rem - 2 * var(--w)); white-space: nowrap; background: var(--page); border: var(--w) solid var(--red); border-radius: 8px; }
+main .flow-turn { position: relative; z-index: 2; width: fit-content; height: 3rem; margin: 0 auto; padding: 0 1.25rem; line-height: calc(3rem - 2 * var(--w)); white-space: nowrap; background: var(--page); border: var(--w) solid var(--red); border-radius: 0; }
 
 .pager { display: flex; justify-content: space-between; gap: 1rem; margin-top: 4rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
 .pager a { font-weight: 600; text-decoration: none; }
 .pager a:hover { text-decoration: underline; }
 .pager a[rel="next"] { margin-left: auto; text-align: right; }
 .pager span { display: block; font-size: 0.9375rem; font-weight: 400; color: var(--soft); }
-
-.home h1 { font-size: 3.25rem; }
-.home .lead { font-size: 1.375rem; }
 
 @media (max-width: 75rem) {
   :root { --wide: 63rem; }
@@ -154,8 +151,7 @@ main .flow-turn { position: relative; z-index: 2; width: fit-content; height: 3r
 }
 @media (max-width: 40rem) {
   h1 { font-size: 2rem; }
-  .home h1 { font-size: 2.5rem; }
-  main .lead, .home .lead { font-size: 1.125rem; }
+  main .lead { font-size: 1.125rem; }
   .code pre { font-size: 0.8125rem; }
   table { font-size: 0.875rem; }
   th, td { padding-right: 0.875rem; }
@@ -168,7 +164,7 @@ main .flow-turn { position: relative; z-index: 2; width: fit-content; height: 3r
   .flow li span:empty { display: none; }
 }
 @media (max-width: 26rem) {
-  .brand { font-size: 0; gap: 0; }
+  .brand svg { width: 6.5rem; }
 }
 @media (scripting: none) {
   .search, #theme { display: none; }

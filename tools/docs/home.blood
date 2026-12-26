@@ -1,0 +1,202 @@
+/// The homepage: `docs/theme/home.html`, with samples from the examples and the red line drawn around
+/// them. It has no script. The line follows the scroll position with CSS, see `docs/theme/home.css`.
+namespace docsite
+
+/// One row of the request path: how deep it is nested, its code, and what the layer does there.
+priv struct Step { depth: u64, code: str, note: str }
+
+/// What each layer of the sample `stack` does with the request, and later with the response.
+priv const ACTS: [(str, str, str); 5] = [
+    ("bl.trace(", "assigns the trace id", "returns it in x-trace-id")
+    ("bl.access_log(", "", "logs the final status")
+    ("bl.secure_headers(", "", "adds security headers")
+    ("bl.sessions(", "loads the session", "")
+    ("bl.recover(", "turns a failure into JSON", "")
+]
+
+/// The layers of a sample, from the first `bl.` call to the brace that closes it.
+priv fn steps(code: str) -> Vec<Step> fails { Problem } {
+    let out: Vec<Step> = []
+    let open: Vec<str> = [] // what each open layer does on the way back
+    for line in code.lines() {
+        let bare = line.trim()
+        if bare.starts_with("bl.") {
+            let act = ACTS.to_vec().find({ a => bare.starts_with(a.0) }) ?? fail Problem { why: "home: nothing says what '$bare' does" }
+            out.push(Step { depth: open.len(), code: bare.clone(), note: act.1.clone() })
+            if bare.ends_with("=>") { open.push(act.2.clone()) }
+        } else if bare == "}" && !open.is_empty() {
+            let note = open.pop() ?? ""
+            out.push(Step { depth: open.len(), code: "}", note })
+        }
+    }
+    if out.is_empty() || !open.is_empty() { fail Problem { why: "home: the sample 'stack' has no complete layers" } }
+    out
+}
+
+/// Where a drawing of the line starts, and the distance between its rows and its levels.
+priv struct Grid { name: str, width: u64, height: u64, x: u64, first: u64, row: u64, level: u64, head: str, head_length: u64, tail: str, tail_length: u64 }
+
+/// How long the line takes from the first point to the last. `home.css` has the same number.
+priv const DRAW_MS: u64 = 1700
+
+/// The classes `t0` to `t17` delay an animation by tenths of a second. A style attribute would do it
+/// more exactly, but the policy that `bl.secure_headers` sends does not allow one.
+priv fn tenths(ms: u64) -> u64 { (ms + 50) / 100 }
+
+/// The line through all steps, as SVG. Each stop knows when the line gets there.
+priv fn line(grid: Grid, steps: Vec<Step>) -> str {
+    let r: u64 = 8
+    let path = grid.head.clone()
+    let length = grid.head_length
+    let y = grid.first - grid.row
+    let depth: u64 = 0
+    let stops: Vec<(u64, u64, u64)> = []
+    for i in 0..steps.len() {
+        let step = steps[i]
+        let center = grid.first + i * grid.row
+        if step.depth != depth {
+            let turn = center - grid.row / 2
+            let from = grid.x + depth * grid.level
+            let to = grid.x + step.depth * grid.level
+            let (near, far) = if to > from { (from + r, to - r) } else { (from - r, to + r) }
+            path.push("V${turn - r}Q$from $turn $near ${turn}H${far}Q$to $turn $to ${turn + r}")
+            length += grid.level
+            depth = step.depth
+        }
+        length += center - y
+        y = center
+        if step.note != "" { stops.push((grid.x + depth * grid.level, center, length)) }
+    }
+    let end = grid.first + steps.len() * grid.row
+    length += end - y
+    stops.push((grid.x, end, length))
+    length += grid.tail_length
+    path.push(grid.tail)
+
+    let dots = ""
+    for i in 0..stops.len() {
+        let (x, at, reached) = stops[i]
+        let class = "stop${if i + 1 == stops.len() { " full" } else { "" }} t${tenths(DRAW_MS * reached / length)}"
+        dots.push("<circle class=\"$class\" cx=\"$x\" cy=\"$at\" r=\"5.5\"/>")
+    }
+    "<svg class=\"${grid.name}\" width=\"${grid.width}\" height=\"${grid.height}\" viewBox=\"0 0 ${grid.width} ${grid.height}\" aria-hidden=\"true\"><path pathLength=\"1\" d=\"$path\"/>$dots</svg>"
+}
+
+priv fn stack_rows(steps: Vec<Step>) -> str {
+    let out = "<li><b>GET /tasks</b></li>"
+    for i in 0..steps.len() {
+        let step = steps[i]
+        let class = if step.code.contains("handle(") { "turn " } else { "" }
+        // The line passes the rows at an almost even speed.
+        let at = tenths(DRAW_MS * (i + 2) / (steps.len() + 4))
+        out.push("<li class=\"${class}l${step.depth} t$at\"><code>${escape(step.code)}</code>")
+        if step.note != "" { out.push("<span>${step.note}</span>") }
+        out.push("</li>")
+    }
+    out.push("<li><b>200 OK</b> <span class=\"log\">logged as GET /tasks -&gt; 200 trace=4f2a</span></li>")
+    out
+}
+
+priv const WIRE: str = "<i class=\"wire\"></i>"
+
+/// A sample whose lines lead to what they answer: `(part of the line, status, body)`.
+priv fn answers(code: str, ends: Vec<(str, str, str)>) -> str fails { Problem } {
+    let out = ""
+    let found: u64 = 0
+    for line in code.lines() {
+        out.push("<div class=\"r\"><code>${highlight(line, "blood")}</code>")
+        for (part, status, body) in ends {
+            if !line.contains(part) { continue }
+            found += 1
+            let class = if status.starts_with("2") { "wire ok" } else { "wire" }
+            out.push("<i class=\"$class\"></i><b${if status.starts_with("2") { "" } else { " class=\"red\"" }}>$status</b><span>$body</span>")
+        }
+        out.push("</div>")
+    }
+    if found != ends.len() { fail Problem { why: "home: a line of the sample 'failing' has changed" } }
+    out
+}
+
+/// `GET /tasks` and the hook that `bl.tsgen` names after it, for each function of a service.
+priv fn hooks(code: str) -> str fails { Problem } {
+    let out = ""
+    let route = ""
+    for line in code.lines() {
+        let bare = line.trim()
+        if bare.starts_with("@http.") {
+            let method = std.text.split_once(bare[6..], "(") ?? fail Problem { why: "home: no method in '$bare'" }
+            let path = std.text.split_once(method.after, "\"") ?? fail Problem { why: "home: no path in '$bare'" }
+            let close = std.text.split_once(path.after, "\"") ?? fail Problem { why: "home: no path in '$bare'" }
+            route = "${method.before.upper()} ${close.before}"
+        } else if bare.starts_with("fn ") && route != "" {
+            let name = std.text.split_once(bare[3..], "(") ?? fail Problem { why: "home: no name in '$bare'" }
+            out.push("<div class=\"r\"><code>${escape(route)}</code>$WIRE<b>use${name.before[..1].upper()}${name.before[1..]}Tasks</b></div>")
+            route = ""
+        }
+    }
+    out
+}
+
+/// Four processes. The third one crashes and comes back while the others go on.
+priv fn lanes() -> str {
+    let out = ""
+    for i in 0..4 {
+        let track = if i == 2 { "<i class=\"wire a\"></i><i class=\"wire whole\"></i><i class=\"trap\"></i><i class=\"wire b\"></i><small class=\"ta\">a trap</small><small class=\"tb\">starts again</small>" } else { "<i class=\"wire\"></i>" }
+        out.push("<div class=\"lane${if i == 2 { " crash" } else { "" }}\"><b>process $i</b><div class=\"track\">$track</div><span>answering</span></div>")
+    }
+    out
+}
+
+/// Requests a second in thousands and the p99, from the table on the page about workers.
+priv fn bars() -> str {
+    let out = ""
+    for (name, thousands, p99) in [("serve", 145u64, "0.7 ms"), ("serve_workers_on, inline", 140u64, "0.8 ms"), ("serve_workers_on", 97u64, "1.1 ms")] {
+        out.push("<div class=\"r speed\"><code>$name</code><svg viewBox=\"0 0 100 1\" preserveAspectRatio=\"none\" aria-hidden=\"true\"><rect width=\"${thousands * 100 / 145}\" height=\"1\"/></svg><b>$thousands,000</b><span>$p99</span></div>")
+    }
+    out
+}
+
+priv fn sample(mut book: Book, name: str) -> str fails { Problem } {
+    let found = book.regions.get_view_str(name) ?? fail Problem { why: "home: no region '$name' in the examples" }
+    let code = found.code.clone()
+    let _ = book.used.insert(name.clone())
+    code
+}
+
+pub fn home(mut book: Book, template: str) -> str fails { Problem } {
+    // Its links are checked like those of the other pages.
+    let hrefs = template.split(" href=\"/")
+    for i in 1..hrefs.len() {
+        let link = std.text.split_once(hrefs[i], "\"") ?? continue
+        if !link.before.contains(".") { book.links.push(if link.before == "" { "index" } else { link.before.clone() }) }
+    }
+    let steps = steps(sample(mut book, "stack")?)?
+    let service = std.text.split_once(sample(mut book, "api-service")?, "@derive(http.Api)") ?? fail Problem { why: "home: 'api-service' has no annotated service" }
+    let api = "@derive(http.Api)${service.after}"
+    let end: u64 = 132 + steps.len() * 42
+    let wide = Grid {
+        name: "wide", width: 1200, height: 680, x: 536, first: 132, row: 42, level: 36
+        head: "M470 68H528Q536 68 536 76", head_length: 88
+        tail: "V594Q536 606 524 606H318Q306 606 306 618V680", tail_length: 680 - end + 230
+    }
+    let slim = Grid {
+        name: "slim", width: 342, height: 460, x: 8, first: 57, row: 38, level: 16
+        head: "M8 19", head_length: 0
+        tail: "V460", tail_length: 460 - 57 - steps.len() * 38
+    }
+    fill(template, [
+        ("lines", "${line(wide, steps)}${line(slim, steps)}")
+        ("stack", stack_rows(steps))
+        ("failing", answers(sample(mut book, "failing")?, [
+            ("bl.limit_body(", "413", "payload_too_large")
+            ("fail .NotFound", "404", "not_found")
+            ("bl.Resp.text(200", "200", "hi")
+        ])?)
+        ("test", highlight(sample(mut book, "hello-test")?, "blood"))
+        ("api", highlight(api, "blood"))
+        ("hooks", hooks(api)?)
+        ("bars", bars())
+        ("lanes", lanes())
+        ("jobs", highlight(sample(mut book, "jobs-push")?, "blood"))
+    ])?
+}

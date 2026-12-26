@@ -12,7 +12,7 @@ priv struct Group { name: str, pages: Vec<str> }
 /// The navigation, which is also the order of the pages.
 priv fn groups() -> Vec<Group> {
     [
-        Group { name: "Learn", pages: ["start", "api", "routing", "handlers", "layers"] }
+        Group { name: "Learn", pages: ["overview", "start", "api", "routing", "handlers", "layers"] }
         Group { name: "Build", pages: ["sessions", "login", "files", "live", "later", "jobs", "supervise", "ratelimit", "mcp", "typescript", "testing"] }
         Group { name: "Data", pages: ["database", "migrations", "resilience", "diagnostics"] }
         Group { name: "Run", pages: ["settings", "processes", "workers", "operations", "limits", "upgrading"] }
@@ -75,12 +75,11 @@ priv fn navigation(sources: Vec<Source>, current: str) -> str {
     out
 }
 
-/// Links to the pages before and after this one. The home page and the 404 page have none.
+/// Links to the pages before and after this one. The 404 page has none.
 priv fn pager(sources: Vec<Source>, slug: str) -> str {
     let at = sources.find_index({ s => s.slug == slug }) ?? return ""
-    if at == 0 { return "" } // the home page
     let out = "<nav class=\"pager\" aria-label=\"More pages\">"
-    if at > 1 { out.push("<a rel=\"prev\" href=\"/${sources[at - 1].slug}\"><span>Previous</span>${escape(sources[at - 1].title)}</a>") }
+    if at > 0 { out.push("<a rel=\"prev\" href=\"/${sources[at - 1].slug}\"><span>Previous</span>${escape(sources[at - 1].title)}</a>") }
     if at + 1 < sources.len() { out.push("<a rel=\"next\" href=\"/${sources[at + 1].slug}\"><span>Next</span>${escape(sources[at + 1].title)}</a>") }
     out.push("</nav>")
     out
@@ -103,17 +102,15 @@ priv fn fill(template: str, values: Vec<(str, str)>) -> str fails { Problem } {
 }
 
 priv fn page(mut book: Book, template: str, sources: Vec<Source>, source: Source, body: Rendered) -> str fails { Problem } {
-    let home = source.slug == "index"
     let aside = ""
-    if body.toc.len() > 1 && !home {
+    if body.toc.len() > 1 {
         aside = "<nav class=\"toc\" aria-label=\"On this page\"><p>On this page</p><ul>"
         for (anchor, title) in body.toc { aside.push("<li><a href=\"#$anchor\">${inline(mut book, title)}</a></li>") }
         aside.push("</ul></nav>")
     }
     fill(template, [
-        ("name", if home { "Bloodline" } else { escape("${source.title} · Bloodline") })
+        ("name", escape("${source.title} · Bloodline"))
         ("description", escape(source.lead))
-        ("class", if home { "home" } else { "doc" })
         ("nav", navigation(sources, source.slug))
         ("title", escape(source.title))
         ("lead", inline(mut book, source.lead))
@@ -187,7 +184,7 @@ priv fn build(prefix: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.
         }
     }
     let book = Book { regions, used: std.Set.new(), links: [] }
-    let sources: Vec<Source> = [load("index")?]
+    let sources: Vec<Source> = []
     for group in groups() { for slug in group.pages { sources.push(load(slug)?) } }
     let template = std.sys.Fs.read_text("docs/theme/page.html")?
 
@@ -204,16 +201,18 @@ priv fn build(prefix: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.
         let known = body.anchors.clone()
         for (anchor, _) in body.toc { known.push(anchor.clone()) }
         anchors.insert(source.slug.clone(), known)
-        if i > 0 && i < sources.len() { search.append_move(search_entries(source)) }
+        if i < sources.len() { search.append_move(search_entries(source)) }
     }
+    anchors.insert("index", [])
+    std.sys.write_text("$SITE/index.html", at_prefix(home(mut book, std.sys.Fs.read_text("docs/theme/home.html")?)?, prefix))?
     std.sys.write_text("$SITE/search.json", "[${std.text.join(search, ",")}]")?
     // Read by the badge in README.md, through shields.io.
     std.sys.write_text("$SITE/tests.json", "{\"schemaVersion\":1,\"label\":\"tests\",\"message\":\"${count_tests()?}\",\"color\":\"blue\"}")?
-    for name in ["style.css", "site.js", "icon.svg"] { let _ = std.sys.Fs.copy_file("docs/theme/$name", "$SITE/$name")? }
+    for name in ["style.css", "home.css", "site.js", "icon.svg"] { let _ = std.sys.Fs.copy_file("docs/theme/$name", "$SITE/$name")? }
 
     let wrong = problems(book, anchors)
     if !wrong.is_empty() { fail Problem { why: std.text.join(wrong, "\n") } }
-    "built ${sources.len() + 1} pages in $SITE, ${book.used.len()} tested samples"
+    "built ${sources.len() + 2} pages in $SITE, ${book.used.len()} tested samples"
 }
 
 pub fn main() -> u8 needs { std.sys.Host } {
