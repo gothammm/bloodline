@@ -44,6 +44,10 @@ test "migrations work on SQLite" {
     provide { std.sys.Clock.Live, sql.sqlite.Memory } { assert migrations()? == "" }
 }
 
+test "a test can undo what it did" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } { assert undone()? == "" }
+}
+
 test "a lost connection is hidden for reads and new transactions, and for nothing else" {
     provide { std.sys.Clock.Live, ScriptMem, Flaky, bl.db.Breaker.Live(bl.db.BreakerOptions { failures: 100 }), bl.db.Guard } {
         Script.plan(2, .Connection)

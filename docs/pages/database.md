@@ -28,7 +28,7 @@ Handlers declare `sql.Db` and use the functions of the `sql` package:
 ```blood database-app
 ```
 
-Provide the database for each request. Queries block, so use [worker threads](workers):
+For PostgreSQL, provide the database for each request. Queries wait for the network, so use [worker threads](workers). For SQLite, see [SQLite](database#sqlite).
 
 ```blood database-layer
 ```
@@ -86,6 +86,27 @@ Each owner has its own version numbers and its own table, such as `notes_migrati
 
 To switch from `sql.migrate`, use the owner `schema`. It uses the same table, `schema_migrations`.
 
+## SQLite
+
+`sql.sqlite.Open` owns its connections and cannot be shared with worker threads. It does not need to be: a query reads a local file and does not wait for a network. Run the application with `serve`, and use [multiple processes](processes) that open the same file:
+
+```text
+provide { sql.sqlite.Open("app.db", sql.sqlite.OpenOptions {}), bl.Log.Stderr, App } {
+    bl.server.serve(8080)?
+}
+```
+
+- One process writes at a time, and the others wait for up to `busy_ms`, 5 seconds by default. Reads continue during a write. Keep write transactions short, because the wait blocks the event loop of the process.
+- On an M4 Pro, four processes that only write reached 13,000 small transactions per second. With eight, single writes waited for up to 0.8 seconds.
+- A process that is killed does not damage the file or affect committed transactions. After a power failure, the last transactions can be missing, but the file remains consistent.
+- Do not place the file on a network file system.
+
+## Connection Limits
+
+Each process has its own pool. Divide the connections your PostgreSQL server allows by the number of processes on all machines, and leave a few for migrations and administration. For the default of `max_connections = 100`, 12 processes can have a `max_size` of 8 each.
+
+Set `idle_ttl_ns` below the idle timeout of any firewall or proxy between the application and the database. Those drop connections without notice, so the next query would wait for its deadline.
+
 ## Testing
 
 Provide an SQLite database in memory. Each test has its own:
@@ -93,4 +114,12 @@ Provide an SQLite database in memory. Each test has its own:
 ```blood database-test
 ```
 
-Statements that only one database understands need a test with that database.
+Statements that only one database understands need a test with that database. Run such a test in a transaction, and roll it back at the end:
+
+```text
+let trial = sql.Db.begin(.Deferred)?
+defer { sql.Db.rollback(trial) ?? () }
+provide { sql.InTx(trial), Notes } {
+    // Changes made here are undone. Transactions of the application become savepoints.
+}
+```

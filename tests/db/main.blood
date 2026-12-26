@@ -1,6 +1,7 @@
 /// dbtrial <url> migrate            migrates, and prints how many migrations ran
 /// dbtrial <url> suite              what must hold on every database
 /// dbtrial <url> watch <seconds>    asks 4 times at once, over and over, and prints each answer that changes
+/// dbtrial <file> write <times>     raises a counter in an SQLite file, and reads in between
 namespace dbtrial
 
 priv const LIMIT_MS: u64 = 500
@@ -41,8 +42,41 @@ priv fn watch(pool: sql.pg.Pool, seconds: u64) needs { bl.db.Breaker, std.tasks.
     say("longest: $longest")
 }
 
+/// Every other write is a transaction that reads first, which is where a lost update would show.
+priv fn count_up(times: u64) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = bl.db.migrate([bl.db.Migrations { owner: "count", list: [step(1, "CREATE TABLE counter (id INTEGER PRIMARY KEY, n INTEGER NOT NULL); INSERT INTO counter VALUES (1, 0)")] }])?
+    let done: u64 = 0
+    let failed: u64 = 0
+    let slowest: u64 = 0
+    for i in 0..times {
+        let start = std.sys.Clock.now()
+        let ran: Result<(), sql.Error> = if i % 2 == 0 {
+            try { let _ = sql.exec("UPDATE counter SET n = n + 1", [])? }
+        } else {
+            try {
+                sql.tx_write() { mut t =>
+                    let n = one_in(t.id())?
+                    let _ = sql.Db.run(.In(t.id()), .Exec, "UPDATE counter SET n = ?", [sql.int(n + 1)], 0)?
+                }?
+            }
+        }
+        if ran is .Ok(_) { done += 1 } else { failed += 1 }
+        slowest = std.num.max(slowest, (std.sys.Clock.now() - start) / 1_000_000)
+        let _ = number("SELECT n FROM counter")?
+    }
+    "$done $failed $slowest"
+}
+
+priv fn one_in(tx_id: u64) -> i64 needs { sql.Db } fails { sql.Error } {
+    provide { sql.InTx(tx_id) } { number("SELECT n FROM counter")? }
+}
+
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error } {
     let args = std.os.args()
+    if args[1] == "write" {
+        provide { sql.sqlite.Open(args[0], sql.sqlite.OpenOptions { readers: 1 }) } { say(count_up(std.num.parse_u64(args[2]) ?? 1)?) }
+        return
+    }
     let pool = sql.pg.Pool.open_url(args[0])?
     defer sql.pg.Pool.close(move pool)
     match args[1] {
@@ -51,7 +85,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error } {
             for i in 1i64..21 { list.push(step(i, "CREATE TABLE trial_race_$i (id BIGINT); DO $$$$ BEGIN PERFORM pg_sleep(0.01); END $$$$")) }
             say("${bl.db.migrate([bl.db.Migrations { owner: "trial_race", list }])?}")
         }
-        "suite" => provide { sql.pg.Pooled(pool) } { say("suite: ${migrations()?}") }
+        "suite" => provide { sql.pg.Pooled(pool) } { say("suite: ${migrations()?}${undone()?}") }
         "watch" => provide { std.tasks.PoolTasks, bl.db.Breaker.Live(bl.db.BreakerOptions { pause_ms: 300 }) } {
             watch(pool, std.num.parse_u64(args[2]) ?? 1)
         }

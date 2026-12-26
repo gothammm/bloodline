@@ -15,6 +15,26 @@ priv fn both() -> Vec<bl.db.Migrations> {
     ]
 }
 
+/// Changes data as an app does, in a transaction that is undone at the end, as the docs tell tests to.
+pub fn undone() -> str needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("CREATE TABLE trial_undo (n BIGINT)")?
+    {
+        let trial = sql.Db.begin(.Deferred)?
+        defer { sql.Db.rollback(trial) ?? () }
+        provide { sql.InTx(trial) } {
+            add_twice()?
+            if number("SELECT count(*) AS n FROM trial_undo")? != 2 { return "inside" }
+        }
+    }
+    if number("SELECT count(*) AS n FROM trial_undo")? != 0 { return "afterwards" }
+    ""
+}
+
+priv fn add_twice() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("INSERT INTO trial_undo VALUES (1)", [])?
+    sql.tx_write() { mut t => let _ = sql.Db.run(.In(t.id()), .Exec, "INSERT INTO trial_undo VALUES (2)", [], 0)? }?
+}
+
 /// Migrates an empty database step by step. Returns what went wrong.
 pub fn migrations() -> str needs { sql.Db } fails { sql.Error } {
     if bl.db.migrate(both())? != 2 { return "the first run" }

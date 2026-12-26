@@ -1,5 +1,6 @@
 #!/bin/bash
-# Checks bl.db with a PostgreSQL of its own that hangs, stops and restarts.
+# Checks bl.db with a PostgreSQL of its own that hangs, stops and restarts, and with an SQLite file
+# that several processes write to while others are killed.
 #   scripts/database.sh <the built dbtrial.main> [port]
 set -eu
 app=$1 port=${2:-5490}
@@ -22,7 +23,7 @@ printf "port = %s\nlisten_addresses = '127.0.0.1'\nunix_socket_directories = ''\
 server start
 
 [ "$("$app" "$url" suite 2>&1 | tee "$tmp/suite.out")" = "suite: " ] || fail "the suite for every database"
-echo "ok: migrations"
+echo "ok: migrations, and tests that undo their changes"
 
 # One process migrates, and the others wait for it.
 jobs_=()
@@ -47,4 +48,28 @@ wait "$watch" || fail "a server that stops"
 [ "$(grep -v longest "$tmp/stop.out" | tail -1 | cut -d: -f2)" = " ok ok ok ok" ] || fail "a server that restarted: no recovery"
 [ "$(longest "$tmp/stop.out")" -lt 800 ] || fail "a server that stops: longer than the deadline"
 echo "ok: a server that stops and starts"
+
+# SQLite: no update is lost, however many processes write.
+count() { python3 - "$1" <<'END'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+print(db.execute("select n from counter").fetchone()[0], db.execute("pragma integrity_check").fetchone()[0])
+END
+}
+jobs_=()
+for i in 1 2 3 4; do "$app" "$tmp/a.db" write 250 > "$tmp/write$i.out" 2>&1 & jobs_+=($!); done
+for job in "${jobs_[@]}"; do wait "$job" || fail "four processes that write to one SQLite file"; done
+[ "$(count "$tmp/a.db")" = "1000 ok" ] || fail "four processes that write to one SQLite file: $(count "$tmp/a.db")"
+echo "ok: four processes write to one SQLite file"
+
+for i in 1 2 3 4 5 6 7 8 9 10; do
+    "$app" "$tmp/b.db" write 1000000 > "$tmp/killed.out" 2>&1 & killed=$!
+    "$app" "$tmp/b.db" write 20 > "$tmp/stays.out" 2>&1 & stays=$!
+    sleep "0.$((i % 5 + 1))"; kill -9 "$killed"; wait "$killed" 2>/dev/null || true
+    wait "$stays" || fail "an SQLite file whose writer is killed"
+    [[ "$(cat "$tmp/stays.out")" = "20 0 "* ]] || fail "an SQLite file whose writer is killed"
+done
+read -r total state <<< "$(count "$tmp/b.db")"
+[ "$total" -gt 200 ] && [ "$state" = ok ] || fail "an SQLite file after ten killed writers: $total $state"
+echo "ok: ten killed writers leave the SQLite file intact"
 [ -z "${SHOW:-}" ] || cat "$tmp/hang.out" "$tmp/stop.out"
