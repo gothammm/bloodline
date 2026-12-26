@@ -48,7 +48,7 @@ jobs:
           git -C "$RUNNER_TEMP/bloodwork" checkout -q FETCH_HEAD
           (cd "$RUNNER_TEMP/bloodwork" && blood build bloodwork.main --release -o bloodwork)
           mkdir "$RUNNER_TEMP/badges"
-          "$RUNNER_TEMP/bloodwork/bloodwork" core server --exclude core/bench.blood --fail-under 90 --badge "$RUNNER_TEMP/badges/coverage.json"
+          "$RUNNER_TEMP/bloodwork/bloodwork" packages/core packages/server --exclude packages/core/bench.blood --fail-under 90 --badge "$RUNNER_TEMP/badges/coverage.json"
 
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

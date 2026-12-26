@@ -8,7 +8,7 @@ Package {
         Dep { name: "verify", source: .Blood }
     ]
     batches: [
-        Batch { name: "bl", include: ["core/*.blood"], exclude: ["core/*_tests.blood", "core/bench.blood"] }
-        Batch { name: "tests", marks: [.Test, .Leaf], include: ["core/*_tests.blood", "core/bench.blood"] }
+        Batch { name: "bl", include: ["packages/core/*.blood"], exclude: ["packages/core/*_tests.blood", "packages/core/bench.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["packages/core/*_tests.blood", "packages/core/bench.blood"] }
     ]
 }

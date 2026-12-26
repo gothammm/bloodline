@@ -1,0 +1,358 @@
+# Roadmap
+
+The goal: a framework for real backends in Blood, with a database, login, background jobs and messaging built in, that is fast and that keeps working when things break.
+
+There are no dates. Each stage ends with a test that has to pass, and the next one starts after it. Blood itself is pre-alpha and its cryptography is unaudited, so Bloodline cannot call itself ready for production before Blood does.
+
+## Where we are
+
+Measured on 2026-12-26 with Blood 0.0.23 on an Apple M4 Pro (12 cores), release builds, 64 connections, with the load generator (`oha`) on the same machine:
+
+| Server | Requests a second | p99 |
+|---|---|---|
+| Blood's `http` alone, fixed text | 148,000 | 0.8 ms |
+| Bloodline, hello | 131,000 | 0.9 ms |
+| Bloodline, tasks app on SQLite | 57,000 | 2.2 ms |
+
+What this says:
+
+1. **Bloodline costs about 11%** on top of `http`. Worth trimming, but not where the big gains are.
+2. **Only one core works.** The server runs at 97% of one core and leaves the other 11 idle.
+3. **One slow handler stops everyone.** Handlers run one at a time on the thread that also reads the network. With a 5 ms database query in each request, the limit is 200 requests a second, however fast the rest is.
+4. **One trap ends the server**, for every client ([blood#960](https://github.com/anomalyco/blood/issues/960)).
+
+Points 2 to 4 have to be solved before a networked database makes sense, so they come first.
+
+## What Blood already has
+
+We build on these instead of writing our own:
+
+| Need | In Blood | What is missing |
+|---|---|---|
+| Queries for any database | `sql.Db`, with typed rows, transactions and migrations | a MySQL adapter |
+| Connection pool | `sql.pg.Pool`: limits, waiting with a timeout, idle and lifetime limits, a check before reuse | jitter, upkeep in the background, retries, a circuit breaker, leak reports, readiness |
+| Settings and secrets | `config`: `.env` files, typed settings, all errors at once, secrets hidden in messages | one call that loads them in the right order |
+| Retries and cron | `schedule`: backoff, jitter, retry budgets, cron with time zones | something that runs them |
+| Work off the network thread | `http.WorkerPool` | see [Risks](#risks-in-blood) |
+| Rate limits, metrics, tracing | `ratelimit`, `metrics`, `otel` | layers that use them |
+| Login with Google and GitHub | `http.Client` over HTTPS (tried against both, 2026-12-26), SHA-256, random numbers | the login flow itself; `jwt` cannot check RS256, which Google signs with |
+| Email | nothing | a client for a mail service |
+| Live connections | `http.SseHub`, WebSocket upgrades | reaching other processes |
+
+## What we borrow
+
+| From | Idea | In Bloodline |
+|---|---|---|
+| Hono | A small core with middleware included, and tests that call the app without a server | Tests already work this way. The middleware comes in stage 6. |
+| Hono | Routes compiled once into a fast matcher | Stage 1 |
+| Elysia | Look at what a handler uses, and only parse that | Elysia reads the handler's source at run time. We read headers and queries on demand, and let annotations generate the rest when compiling. |
+| Elysia | One definition gives validation, types and a client | `@derive(http.Api)` does most of it. OpenAPI is missing. |
+| Rails | Jobs, cache and live updates in the database you already have, so an app needs no other server | Stages 4 and 5 |
+| Rails | Migrations, generators, conventions | Stage 7 |
+| HikariCP | Rules for pool lifetimes, keepalive and leak detection | Stage 2 |
+| Erlang | Let it crash, and start it again | Stage 1 |
+
+What we leave out: Redis or any other server besides your database, an ORM with lazy loading and callbacks, hidden global state, and magic that the compiler cannot check.
+
+## Packages
+
+Everything beyond the core is a package of its own, which an app installs when it wants it. An app without login does not download, compile or grant permissions to login code.
+
+```text
+packages/
+  core/      bl          requests, routing, middleware, supervision
+  server/    bl.server   HTTP, processes, workers, settings
+  db/        bl.db       pools, retries, migrations       needs core
+  auth/      bl.auth     Google and GitHub login          needs db
+  jobs/      bl.jobs     background jobs, cron            needs db
+  bus/       bl.bus      pub/sub: memory or database      needs core, and db only for the database
+  events/    bl.events   lasting events                   needs jobs
+  mail/      bl.mail     sending email                    needs core
+  cache/     bl.cache    memory or database               needs core, and db only for the database
+```
+
+`bl` and `bl.server` are all that a small app needs. Where only one variant needs the database, that variant becomes a package of its own, such as `bl.bus.db`, so that the other stays light.
+
+`core` and `server` are there already. The others arrive with their stages. Apps install a package by its folder, so version 0.3 changes `path: "core"` to `path: "packages/core"`. Apps on `v0.2.0` keep working.
+
+All packages live in this repository and are released together under one version, so an app never has to work out which versions fit together.
+
+**Installing one**
+
+With Blood's own command, and nothing else to install first:
+
+```sh
+blood pkg add github:gothammm/bloodline@v0.3.0 --path packages/auth --name bl.auth --caps ...
+```
+
+Blood fetches that package and the ones it needs, and nothing more. Tried on 2026-12-26 with version 0.2.0: `bl` alone is one package, and `bl.server` adds Blood's HTTP packages but no database code.
+
+Blood also asks the app to approve what the packages underneath may use, such as files or the network. That is good for security, but `blood pkg add` only prints those lines, and they have to be pasted into `package.blood` ([blood#2233](https://github.com/anomalyco/blood/issues/2233) asks for a flag). Until that changes:
+
+- each package's docs page starts with its command and the lines to paste, ready to copy
+- CI installs every package into an empty app exactly as its page says, so the instructions cannot go stale
+- packages ask for as little as they can, which also keeps these lines few
+- a starter project has the lines for `bl.server` in place
+
+**Plugging one in**
+
+Elixir gets this right with two small agreements: a plug is a function around a request, and anything that runs in the background can be put under a supervisor. Bloodline already has the first (layers such as `bl.sessions`) and most of the second (`bl.supervise`). Every package offers the same parts, and leaves out those it does not need:
+
+| Part | For example | Elixir's version |
+|---|---|---|
+| a layer for `provide` | `bl.auth.Live(config)` | application config |
+| a function around the request, which can answer its own routes | `bl.auth.routes(req) { req => ... }` | a plug |
+| its tables | `bl.auth.migrations()` | Ecto migrations |
+| its background work, for the supervisor | `bl.jobs.worker()` | a child spec |
+| a health check for `/readyz` | `bl.db.health()` | |
+| its settings, as a struct | `bl.auth.Settings` | runtime config |
+| a pretend version for tests | `bl.auth.Fake` | the Ecto sandbox |
+
+So an app with login and jobs could look like this:
+
+```text
+bl.db.migrate([bl.auth.migrations(), bl.jobs.migrations(), app.migrations()])?
+
+pub layer App: bl.Web ... {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.access_log(req) { req =>
+            bl.auth.routes(req) { req =>
+                bl.recover(try handle(req))
+            }
+        }
+    }
+}
+```
+
+**Rules for every package, ours included**
+
+- It uses only what other packages offer publicly. If `bl.auth` needs a way into the core that others lack, the core is missing something.
+- It works after installing and one line in `main`, with sensible settings.
+- It never changes how an app behaves just by being installed. Everything is switched on in the code, where it can be seen.
+- Its tables start with its name, such as `bl_jobs`, and its migrations are numbered on their own. `sql.migrate` has a single list of versions for the whole database, so version 1 of two packages would clash. `bl.db.migrate` records the package next to the version.
+- It has its own docs page, example and tests, and passes the shared tests for the parts it offers.
+
+Because our packages have no special access, anybody can write one that works just as well, and a guide shows how.
+
+**Done when** somebody can write a package outside this repository with only the guide, and an app can add and remove each of ours without touching the others.
+
+## Stage 1: use the whole machine, and survive a crash
+
+- **Several processes.** A parent starts one server per core on the same port, watches them, and starts a dead one again with a growing pause. This gives us all cores and limits a trap to one process. [hyper-blood](https://github.com/tunnckoCoreHQ/hyper-blood/pull/89) measured this approach under load with one trap a second: 95% of requests lost without a parent, 0.07% with a parent and four children.
+- **Slow handlers off the network thread**, on a pool of workers. A route says whether it blocks, and quick ones stay where they are.
+- **Refuse early.** When all workers are busy and the queue is full, answer 503 with `Retry-After`, instead of letting everyone wait.
+- **Deadlines.** Each request gets one, and database calls and jobs further down respect it.
+- **A clean stop.** SIGTERM turns `/readyz` to 503, finishes open requests, then closes the pools.
+- **A cheaper request.** Read headers and queries on demand, stop copying the request in every layer and the body on the way out, and compile routes into a tree.
+- **Settings from the environment and a `.env` file.** An app describes its settings once, as a struct:
+
+  ```text
+  @derive(config.Config)
+  struct Settings {
+      @config.Config(key: "DATABASE_URL") database_url: std.Redacted<str>
+      @config.Config(key: "GOOGLE_CLIENT_SECRET") google_secret: std.Redacted<str>
+      @config.Config(key: "PORT") port: u16 = 8080
+  }
+
+  let settings = bl.settings<Settings>()?
+  ```
+
+  - Order: the real environment, then `.env.local`, then `.env`, then the default. So a server's own settings always win, and `.env` is not needed in production.
+  - A missing or wrong setting stops the app at startup, with a list of everything that is wrong. Values of secrets are never printed.
+  - Secrets are `Redacted`, so a log line cannot show one by accident.
+  - Bloodline's own parts read the usual names, such as `DATABASE_URL`, `GOOGLE_CLIENT_ID` and `GITHUB_CLIENT_ID`.
+  - New projects get a `.env.example` to commit, and a `.gitignore` that keeps `.env` out of git. A warning appears when other users of the machine can read `.env`. The static file server already refuses to send it.
+- **Benchmarks in CI.** A change that makes the framework more than 5% slower fails. Runners are noisy, so both versions run side by side on the same one.
+
+**Done when**, on Linux:
+- eight cores serve at least 5 times what one does
+- Bloodline costs less than 5% on top of `http`
+- one handler that sleeps for a second does not move the p99 of the others
+- with a trap every second, fewer than 0.1% of requests are lost
+- an app with three wrong settings names all three at startup, and shows no secret
+
+## Stage 2: the database
+
+The work is in `bl.db`, which sits on `sql.Db`. It adds what every database needs, and knows nothing about any one of them:
+
+```text
+your code  ->  sql.Db  ->  bl.db (deadlines, retries, breaker, metrics)  ->  adapter (sql.pg, sql.sqlite, ...)
+```
+
+An adapter provides `sql.Db`, and a small service with `ping`, `stats` and `maintain`.
+
+- **Never hang.** Waiting for a connection has a limit, no longer than the request's deadline. Past it: 503.
+- **Recover alone.** A circuit breaker stops calling a database that is down, tries one call now and then, and reports to `/readyz`.
+- **Retry only what is safe.** Reads, and transactions marked as repeatable, with backoff, jitter and a retry budget. Never a write whose commit may have gone through.
+- **Look after connections in the background.** Close old ones at slightly different times, so they do not all reconnect at once. Keep the minimum ready. Ping idle ones.
+- **Find mistakes.** Log a connection that is held too long, slow queries, and the number of queries per request, which exposes N+1 loops.
+- **Count connections across processes.** The limit is per app, divided among the server processes. Ten processes with ten connections each already reach PostgreSQL's default of 100.
+- **SQLite as a serious choice.** One writer, many readers, WAL, and sensible settings by default.
+- **Migrations** for each package on its own, run by one process at a time.
+- **Tests** that run each test in a transaction and roll it back.
+
+PostgreSQL and SQLite come first. MySQL needs a wire protocol client that Blood does not have, so it waits for stage 7.
+
+**Done when** the same test suite passes on both databases, and during a load test:
+- PostgreSQL restarts, and the app recovers within 5 seconds without a restart
+- the network to it hangs, and no request takes longer than its deadline
+- after 24 hours, no connection, memory or file has leaked
+
+## Stage 3: login
+
+Single sign-on is part of the framework. An app gives its Google and GitHub keys, and has a working login. It writes no OAuth code, no login routes and no session code.
+
+What using it could look like:
+
+```text
+provide { bl.auth.Live(bl.auth.Config {
+    url: "https://app.example.com"
+    providers: [bl.auth.google(google_id, google_secret), bl.auth.github(github_id, github_secret)]
+}), ... }
+
+let user = bl.auth.require_user(req)?     // in any handler: the current user, or 401
+```
+
+What comes with it:
+
+| Part | What the framework does |
+|---|---|
+| `/auth/login` | a plain page with a button for each provider, which an app can replace with its own |
+| `/auth/google`, `/auth/github` | send the visitor to the provider |
+| `/auth/<provider>/callback` | checks the answer, makes the account at the first login, starts the session, and returns to the page the visitor came from |
+| `/auth/logout` | ends the session, here or on every device |
+| Tables | `users`, `identities` (provider, the provider's id for the person, user) and `sessions`, with their migration |
+| Guards | `require_user`, and `require_role` for apps that need it |
+| Hooks | who may sign up, such as only people from one company, and what happens at the first login |
+
+It comes after stages 1 and 2 for two reasons: each login calls the provider, which would hold up everyone while handlers run one at a time, and accounts need a table.
+
+**The flow** is the same for every provider: authorization code, with PKCE and `state`. A provider is a small value with its addresses, its scopes and a function that turns its answer into a person. That keeps the next one, such as GitLab or Microsoft, small.
+
+| | Google | GitHub |
+|---|---|---|
+| Who it is | the ID token (OpenID Connect) | `GET /user`, as login there has no ID token |
+| Their lasting id | `sub` | the number in `id`, never the user name, which can change hands |
+| Email | `email`, when `email_verified` is true | `GET /user/emails`, the one that is primary and verified |
+| Limit to a company | the `hd` claim, checked on the server | membership of an organization, later |
+
+Google's ID token is signed with RS256. We get it straight from Google over HTTPS, and OpenID Connect allows trusting that connection instead of the signature. We still check who issued it, for whom, until when, and the `nonce`. Tokens that arrive any other way, such as from a mobile app, are refused until we can check signatures.
+
+**What it must get right:**
+
+- **Never join accounts because the email matches.** Otherwise whoever gets hold of an address at one provider gets the account made with the other. A person who is logged in can connect a second provider.
+- **State works once**, ends after 10 minutes, and is tied to the browser that started.
+- **A new session id at every login**, so one planted earlier is worthless.
+- **Return only to pages of the same app**, and take the app's address from the configuration, never from the `Host` header.
+- **Do not keep the provider's tokens** unless the app asks for them.
+- **Sessions in the database**, with an end date, cleanup, a list of your devices, and "log out everywhere".
+- **Secrets** come from the [settings](#stage-1-use-the-whole-machine-and-survive-a-crash) and never reach a log.
+
+**Tests** use a pretend provider that runs in the same process, so that an app can test its whole login without a network.
+
+**Done when**
+- a new app has a working login after adding two keys for a provider and no other login code
+- both providers work in the tasks example, on SQLite and PostgreSQL
+- tests cover each attack above: a reused or foreign `state`, a wrong `aud`, `iss` or `nonce`, an expired token, an unverified email, a return address on another site
+- a provider that is slow or down gives a clear page, and does not slow down anyone else
+- somebody other than its author has reviewed the code for security
+
+## Stage 4: background jobs
+
+`bl.jobs` keeps jobs in your database, so an app needs nothing else.
+
+```text
+bl.jobs.push(SendWelcome { user_id })          // in the same transaction as the new user
+bl.jobs.push_in(SendReminder { id }, days: 3)
+```
+
+- **Saved with your data.** A job added in a transaction exists only if that transaction commits.
+- **At least once.** A worker borrows a job and keeps renewing the loan. If it dies, another worker picks the job up. So a job can run twice, and the docs have to say so plainly. Unique keys help to avoid duplicates.
+- **Typed.** A job is a struct with a handler. The compiler finds a job that nobody handles.
+- **Retries** with backoff and jitter, then a list of failed jobs to inspect and run again.
+- **Priorities, limits per queue, delays, and cron.** Only one process starts each cron run.
+- **Several workers at once**: `FOR UPDATE SKIP LOCKED` on PostgreSQL. SQLite has no such thing and allows one writer, so workers take small batches in turn.
+- **Email links** are the first real use: `bl.auth.email` sends a link that works once and for 15 minutes. Only a hash of it is stored. The link opens a page with a button, because mail scanners open links by themselves. Asking for one gives the same answer whether or not the address has an account, and is rate limited. Blood has no SMTP client, so mail goes out through the HTTP API of a service such as Resend or Postmark, from the `bl.mail` package, which tests replace.
+- **Run them** inside the web server for a small app, or as processes of their own.
+
+**Done when** workers are killed at random while a million jobs run, on both databases, and every job has finished at least once.
+
+## Stage 5: messages between parts and services
+
+Two different needs, with two different promises:
+
+| | `bl.bus` | `bl.events` |
+|---|---|---|
+| For | "refresh this page", cache clearing, live updates | "an order was paid" |
+| Promise | reaches whoever listens now, may be lost | every subscriber gets it at least once |
+| Carried by | memory, or your database | tables in your database, delivered as jobs |
+
+`bl.bus` has two layers with the same calls, so moving from one to the other changes one line in `main`:
+
+| Layer | Reaches | How |
+|---|---|---|
+| `bl.bus.Memory` | one server process | a list of listeners in memory. The simplest and fastest, and the one to start with. |
+| `bl.bus.Database` | every process that uses the database | `LISTEN/NOTIFY` on PostgreSQL. On SQLite, a small table that each process reads several times a second. |
+
+With `Memory`, a message does not leave its process. An app that needs its messages everywhere runs as one process or uses `Database`. The server refuses to start several processes with `Memory` unless the app says that it is fine, because messages that go missing now and then are hard to track down.
+
+- `bl.events` writes the event in the same transaction as your data, and then adds one job for each subscriber. Each subscriber has its own retries, so a broken one does not hold up the rest.
+- `bl.Live` goes over `bl.bus`, so live updates reach visitors on every process. Stage 1 breaks this until it is done, so apps with live updates stay on one process till then.
+- On PostgreSQL, each process keeps one connection for listening. It connects again after a break, and tells listeners that they may have missed something.
+- `NOTIFY` holds less than 8,000 bytes, so larger messages are stored and only their id is sent.
+- **Between services**: signed HTTP delivery first, which works with any language. No message broker is planned.
+- Events carry a name, a version and a trace id, so one request can be followed across services.
+
+**Done when**, with `bl.bus.Database`, a message sent on one process reaches listeners on all of them within half a second on both databases, and no event is lost while processes and the database are killed at random.
+
+## Stage 6: the rest of a backend
+
+- **Middleware**: CORS, rate limits, compression, body limits per route, request timeouts, idempotency keys, bearer tokens and JWT.
+- **Cache**: `bl.cache` in memory or the database. When many requests miss the same key, one of them does the work.
+- **OpenAPI** from the annotations, and a page to try the API.
+- **Uploads** and binary bodies, streamed to disk or S3.
+- **WebSockets**, over `bl.bus`.
+- **Observability**: a `/metrics` page and traces that cover the request, its queries and its jobs.
+- **More ways to log in**, when somebody needs them: passkeys, more providers, API tokens for scripts. No passwords: they bring resets, leaks and guessing attacks, and Google, GitHub and email links cover most apps.
+
+## Stage 7: good to use every day
+
+- A `bloodline` command, which is optional: `new`, `dev` with reload, `generate`, `db migrate`, `jobs failed`, `routes`.
+- A dashboard for jobs, events, pools and slow queries.
+- MySQL.
+- One real app in production use, with what it teaches fed back into the framework.
+
+## How it gets battle-tested
+
+These run from stage 1 on, and grow with it:
+
+- **Hostile input**: random and broken HTTP, JSON and routes, run every night.
+- **Chaos**: a script that kills processes, restarts the database and cuts the network under load, then checks that nothing was lost.
+- **Long runs**: 24 hours at a steady load, watching memory, files and connections.
+- **Simulated time** for retries, timeouts, cron and loans, so that hours are tested in milliseconds.
+- **One suite for all adapters**, which a new database or bus has to pass.
+- **Honest benchmarks** against Hono, Elysia, axum and Rails: same machine, same work, including a database, with scripts that anyone can run.
+
+## Risks in Blood
+
+| Issue | Effect | Until it is fixed |
+|---|---|---|
+| [#3807](https://github.com/anomalyco/blood/issues/3807): workers cannot need `sql.Db` | handlers on workers cannot use the database directly | the worker layer holds the pool and provides `sql.Db` for each request, which works today for PostgreSQL |
+| [#960](https://github.com/anomalyco/blood/issues/960): a trap ends the process | one bad request drops the others | several processes, stage 1 |
+| [#2941](https://github.com/anomalyco/blood/issues/2941): `WorkerPool` gets slower as it grows, from 107,000 requests a second with 1 worker to 12,000 with 64 | many workers slow down quick requests | few workers per process, and quick routes stay off them |
+| [#2528](https://github.com/anomalyco/blood/issues/2528): PostgreSQL error details can belong to another request | wrong details in logs | never use them to decide on an answer |
+| [#4140](https://github.com/anomalyco/blood/issues/4140): PostgreSQL results are held in memory whole | a big query can exhaust memory | paging, and a row limit in `bl.db` |
+| Blood's TLS is unaudited, and logins trust it to talk to the provider | a flaw there could let someone pose as a provider | tell users so in the docs; do not call login ready for production before an audit |
+| New releases every few days | upgrades break code, as 0.0.23 did | stay pinned, upgrade in a commit of its own |
+
+#3807 is a one-word change that its reporter already tried with success. Helping it land is the cheapest thing we can do for this roadmap.
+
+## First steps
+
+1. Benchmark scripts and a baseline on Linux.
+2. A trial of the parent with several processes, on Linux and macOS.
+3. A trial of a handler on a worker that queries PostgreSQL.
+4. Settings and `.env`.
+5. Reading requests on demand.
+
+Trials 2 and 3 decide how the rest of stage 1 is built.

@@ -78,7 +78,7 @@ sh scripts/check.sh    # run the checks CI runs
 CI also measures which lines the tests run, with [Bloodwork](https://github.com/gothammm/bloodwork), and fails below 90%. To see the missed lines, build it as its README shows and run:
 
 ```sh
-bloodwork core server --exclude core/bench.blood
+bloodwork packages/core packages/server --exclude packages/core/bench.blood
 ```
 
 Build the documentation and serve it at `http://127.0.0.1:8090`. This needs Python 3:
@@ -92,8 +92,8 @@ blood build docs.main -o bin/docs && bin/docs
 
 | Folder | Contents |
 |---|---|
-| `core/` | the framework: requests, responses, routing, layers, guards, sessions, files, supervision |
-| `server/` | runs an app on Blood's HTTP server |
+| `packages/core/` | the framework: requests, responses, routing, layers, guards, sessions, files, supervision |
+| `packages/server/` | runs an app on Blood's HTTP server |
 | `examples/guide/` | the Blood samples in the documentation, with tests |
 | `examples/api/` | a JSON API built with annotations |
 | `examples/tasks/` | a task list with SQLite and sessions |

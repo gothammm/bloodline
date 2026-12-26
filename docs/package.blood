@@ -4,7 +4,7 @@ Package {
     version: "0.2.0"
     entry: "docs.main"
     deps: [
-        Dep { name: "bl", source: .Path { path: "../core" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
-        Dep { name: "bl.server", source: .Path { path: "../server" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl", source: .Path { path: "../packages/core" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.server", source: .Path { path: "../packages/server" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
     ]
 }

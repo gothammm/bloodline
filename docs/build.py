@@ -271,7 +271,7 @@ def at_prefix(text):
 
 
 def count_tests():
-    sources = [p for d in ["core", "server", "examples", "docs"] for p in (ROOT / d).rglob("*.blood")
+    sources = [p for d in ["packages/core", "packages/server", "examples", "docs"] for p in (ROOT / d).rglob("*.blood")
                if p.is_file() and ".blood" not in p.parts]  # `.blood` folders are the compiler's cache
     return sum(len(re.findall(r'^test "', p.read_text(), flags=re.M)) for p in sources)
 
