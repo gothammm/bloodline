@@ -52,7 +52,7 @@ priv fn run(text: str, count: u64, port: u16) -> Ran needs { std.sys.Clock, std.
         let dir = std.test.TempDir.with_prefix("bl")?
         defer dir.close_quiet()
         let log = dir.join("log")?
-        let code = watch(script("log=$log; $text"), [127, 0, 0, 1], port, count)?
+        let code = watch(script("log=$log; $text"), [127, 0, 0, 1], port, count, STOP_MS)?
         Ran { code, log: std.sys.Fs.read_text(log) ?? "", said: std.sys.Stdio.Capture.stderr_text()? }
     }
 }

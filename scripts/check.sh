@@ -19,3 +19,5 @@ for entry in hello.main settings.main processes.main workers.main crashy.main ap
 done
 
 bash scripts/processes.sh "$out/crashy"
+
+sh scripts/install.sh

@@ -7,4 +7,9 @@ Package {
         Dep { name: "bl", caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Scheduler, .Random, .Process] }
     ]
+    // Benchmarks need a permission that apps do not grant, so they must not be part of the package.
+    batches: [
+        Batch { name: "bl.server", include: ["packages/server/*.blood"], exclude: ["packages/server/*_tests.blood", "packages/server/bench.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["packages/server/*_tests.blood", "packages/server/bench.blood"] }
+    ]
 }

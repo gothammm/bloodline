@@ -79,3 +79,10 @@ test "spans land in the log" {
         assert std.sys.Fs.read_text("bloodline.log")? == "span trace=4f2a id=1.1 parent=1 name=load tasks\nspan trace=4f2a id=1.2 parent=1 name=load user\n"
     }
 }
+
+// docs: readiness
+priv fn run() needs { std.sys.Host, bl.Web, bl.Log } fails { std.sys.IoError, http.RouteConflict } {
+    let readiness = bl.server.Readiness { path: "/readyz", delay_ms: 5_000 }
+    bl.server.serve(8080, .Some(readiness))?
+}
+// docs: end

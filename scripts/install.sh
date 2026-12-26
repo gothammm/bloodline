@@ -1,0 +1,56 @@
+#!/bin/sh
+# Installs the packages into an empty app, as a user does, and checks and builds it. An app compiles
+# the packages under rules of its own, so a problem can show here and nowhere else in this repository.
+set -eu
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+mkdir "$tmp/repo" "$tmp/app"
+git ls-files -co --exclude-standard | while read -r file; do [ ! -f "$file" ] || echo "$file"; done | tar -c -T - | tar -x -C "$tmp/repo"
+git -C "$tmp/repo" init -q
+git -C "$tmp/repo" add -A
+git -C "$tmp/repo" -c user.name=check -c user.email=check@localhost commit -q -m check
+rev=$(git -C "$tmp/repo" rev-parse HEAD)
+
+from_repo() { echo "source: .Git { url: \"file://$tmp/repo\", rev: \"$rev\", path: \"packages/$1\" }"; }
+cat > "$tmp/app/package.blood" <<END
+Package {
+    name: "app"
+    entry: "app.main"
+    deps: [
+        Dep { name: "bl", $(from_repo core), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.server", $(from_repo server), caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.settings", $(from_repo settings), caps: [.Env, .Fs, .Stdio] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+END
+cat > "$tmp/app/app.blood" <<'END'
+namespace app
+
+@derive(config.Config)
+struct Settings {
+    @config.Config(key: "PORT")
+    port: u16 = 8080,
+}
+
+pub layer App: bl.Web { fn respond(_req: bl.Req) -> bl.Resp { bl.Resp.text(200, "ok") } }
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict, config.Error } {
+    let settings = bl.settings.load<Settings>()?
+    provide { bl.Log.Stderr, App } { bl.server.serve(settings.port)? }
+}
+END
+cd "$tmp/app"
+export BLOOD_PKG_ALLOW_LOCAL=1 # the repository above has a file:// address
+blood pkg lock
+blood check
+blood build app.main -o app
+echo "ok: the packages install into an empty app"

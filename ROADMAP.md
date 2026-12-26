@@ -143,7 +143,7 @@ Because our packages have no special access, anybody can write one that works ju
 - **Slow handlers off the network thread** (done: `bl.server.serve_workers_on`; choosing it per route is still open), on a pool of workers. A route says whether it blocks, and quick ones stay where they are.
 - **Refuse early.** When all workers are busy and the queue is full, answer 503 with `Retry-After`, instead of letting everyone wait.
 - **Deadlines.** Each request gets one, and database calls and jobs further down respect it.
-- **A clean stop.** SIGTERM turns `/readyz` to 503, finishes open requests, then closes the pools.
+- **A clean stop** (done: `bl.server.Readiness`). SIGTERM turns `/readyz` to 503, and the server goes on for a few seconds before it finishes open requests and returns. `bl.db` closes its pools after that.
 - **A cheaper request** (done). Headers are kept as sent and read on demand, response bodies are moved instead of copied, and routes are a tree. The largest cost was one nobody had noticed: the examples built the router again on every request. As a `const`, it is built when compiling. The tasks app answers 16 to 31% more `GET /healthz` and 13 to 18% more `GET /tasks` requests than before.
   - Each layer that changes the request still copies it, which takes about 26 ns for a browser's headers, plus the time to copy the body. Moving it instead needs closures with `move` parameters that also capture, and borrowing the text needs view fields in a struct that closures can pass on. Blood 0.0.23 refuses both.
 - **Settings from the environment and a `.env` file** (done: `bl.settings`). It is a package of its own, so that only apps that use it have to allow access to their environment. An app describes its settings once, as a struct:

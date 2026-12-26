@@ -20,8 +20,9 @@ priv const PAUSE_MS: u64 = 50
 priv const MAX_PAUSE_MS: u64 = 5_000
 /// How many times in a row a server that never listened may crash.
 priv const TRIES: u64 = 3
-/// How long a child may take to stop. Finishing open requests takes 5 seconds at most.
-priv const STOP_MS: u64 = 10_000
+/// How long a child may take to stop, unless `processes` is told otherwise. Finishing open requests
+/// takes 5 seconds at most, and `Readiness` adds its delay.
+pub const STOP_MS: u64 = 10_000
 
 /// Runs this program in `count` processes that all serve `address` and `port`. Call it first in
 /// `main`, and return when it is true:
@@ -32,8 +33,10 @@ priv const STOP_MS: u64 = 10_000
 /// `serve_on` or `serve_live_on`. The parent starts a process again that ended, and stops them all on
 /// SIGINT or SIGTERM. If the server cannot start, the program ends with its exit code.
 ///
+/// A process that takes longer than `stop_ms` to stop is killed.
+///
 /// On macOS one process gets every connection, and the others only take over when it ends.
-pub fn processes(address: [u8; 4], port: u16, count: u64) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn processes(address: [u8; 4], port: u16, count: u64, stop_ms: u64 = STOP_MS) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
     if process() is .Some(_) { return false }
     if count == 0 || count > MOST { fail std.sys.io(.Invalid, "$count processes, instead of 1 to $MOST") }
     if port == 0 { fail std.sys.io(.Invalid, "multiple processes require a fixed port") }
@@ -45,7 +48,7 @@ pub fn processes(address: [u8; 4], port: u16, count: u64) -> bool needs { std.sy
             fail e
         }
     }
-    let code = watch(this_program()?, address, port, count)?
+    let code = watch(this_program()?, address, port, count, stop_ms)?
     if code != 0 { std.sys.Process.exit(code) }
     true
 }
@@ -146,7 +149,7 @@ priv fn reason(exit: std.sys.Exit) -> str {
 priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
 
 /// The parent: keeps `count` children running until a signal, and returns the exit code.
-priv fn watch(program: Program, address: [u8; 4], port: u16, count: u64) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn watch(program: Program, address: [u8; 4], port: u16, count: u64, stop_ms: u64) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { std.sys.SignalWatcher.close(move signals) ?? () }
     let slots: Vec<Slot> = Vec.new_linear()
@@ -156,7 +159,7 @@ priv fn watch(program: Program, address: [u8; 4], port: u16, count: u64) -> u8 n
     // When the children were told to stop.
     let stopping: Option<u64> = .None
     loop {
-        let signal = (std.sys.Signals.wait(signals, .Some(LOOK_MS * 1_000_000)) ?? .None) is .Some(_)
+        let signal = std.sys.Signals.wait(signals, .Some(LOOK_MS * 1_000_000)) ?? .None
         for i in 0..count {
             let exit = ended(mut slots[i]) ?? continue
             if stopping is .Some(_) { continue }
@@ -175,14 +178,14 @@ priv fn watch(program: Program, address: [u8; 4], port: u16, count: u64) -> u8 n
                 }
             }
         }
-        if signal {
+        if signal is .Some(which) {
             // A second signal does not wait for open requests.
-            tell(slots, if stopping is .Some(_) { 9 } else { 15 })
+            tell(slots, if stopping is .Some(_) { 9 } else { which.number() })
             stopping = .Some(stopping ?? now_ms())
         }
         if stopping is .Some(at) {
             if idle(slots) { break }
-            if now_ms() > at + STOP_MS { tell(slots, 9) }
+            if now_ms() > at + stop_ms { tell(slots, 9) }
             continue
         }
         for i in 0..count {

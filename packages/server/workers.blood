@@ -27,7 +27,7 @@ pub struct Workers {
 /// Listens on an IPv4 address until SIGINT or SIGTERM, and runs every request on a worker thread.
 /// Provide `std.tasks.PoolTasks` for the threads.
 /// `limits.heartbeat_ms` and `limits.waiting` have no effect: a live response is a 501 here.
-pub fn serve_workers_on(address: [u8; 4], port: u16, workers: Workers, limits: Limits) needs { Worker, bl.Log, std.tasks.Tasks, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError } {
+pub fn serve_workers_on(address: [u8; 4], port: u16, workers: Workers, limits: Limits, readiness: Option<Readiness> = .None) needs { Worker, bl.Log, std.tasks.Tasks, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError } {
     if workers.threads == 0 || workers.max_in_flight == 0 { fail std.sys.io(.Invalid, "worker threads and max_in_flight must be at least 1") }
     // Before the threads start: on Linux a thread only inherits a blocked signal, and one that does
     // not have it blocked would end the process instead of letting it drain.
@@ -40,15 +40,15 @@ pub fn serve_workers_on(address: [u8; 4], port: u16, workers: Workers, limits: L
         let pool = http.WorkerPool.new(config) ?? fail std.sys.io(.Invalid, "worker threads")
         defer pool.release()
         let place = process()
-        let (server, handle) = bind(address, port, limits, 5_000, place)?
+        let (server, handle) = bind(address, port, limits, 5_000, tick_for(readiness, place), place)?
         defer handle.release()
         bl.Log.line(ready_line(address, handle.port(), place))
         let failed: Option<std.sys.IoError> = scope {
             let running = fork { pool.run() }
             defer pool.close()
             let result: Option<std.sys.IoError> = try {
-                provide { http.WorkerLane.FromPool(pool), ParentTicker(place), WorkerRoutes(limits.body) } {
-                    server.run_on_signals(signals)?
+                provide { LeavingCell, http.WorkerLane.FromPool(pool), WorkerRoutes(limits.body, path_of(readiness)) } {
+                    run_server(move server, signals, readiness, place)?
                 }
                 .None
             } catch {
@@ -66,18 +66,26 @@ pub fn serve_workers_on(address: [u8; 4], port: u16, workers: Workers, limits: L
 priv const METHODS: [http.Method; 9] = [.Get, .Head, .Post, .Put, .Delete, .Patch, .Options, .Trace, .Query]
 
 /// Sends every request to the workers.
-priv layer WorkerRoutes(max_body: u64): http.Exchange needs { bl.Log } {
+priv layer WorkerRoutes(max_body: u64, ready: Option<str>): http.Exchange needs { bl.Log, Leaving } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         let id: u32 = 0
+        if ready is .Some(path) {
+            // Not a worker's: it has to be answered while all of them are busy.
+            for method in [http.Method.Get, http.Method.Head] {
+                id += 1
+                b.add_with_plan(method, path, id, http.BodyPlan.Buffer {})?
+            }
+        }
         for method in METHODS {
             id += 1 // each route needs an id of its own
             b.add_with_plan(method, "/*path", id, http.BodyPlan.Worker { max_bytes: .Some(max_body) })?
         }
     }
 
-    /// Only for a path that the pattern above does not match, such as one with a `..` segment. It must
-    /// not reach the app here, where it would block the event loop.
+    /// The health check, or a path that the pattern above does not match, such as one with a `..`
+    /// segment. The latter must not reach the app here, where it would block the event loop.
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if ready is .Some(path) { if probe(path, req) is .Some(res) { return http.Outcome.Reply(res.clone()) } }
         http.Outcome.Reply(write_response(bl.access_log(bl.Req { trace_id: "untraced", ..read_head(req) }) { r =>
             bl.secure_headers(r) { _ => bl.Fail.NotFound.to_resp() }
         }))

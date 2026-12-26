@@ -35,6 +35,8 @@ tasks.example.com {
 
 On `SIGINT` or `SIGTERM`, the server stops accepting connections and waits up to 5 seconds for the requests in flight. `serve` then returns, and the code after it in `main` can release resources. `serve_live_on` only waits for 1 second, because live responses do not finish by themselves.
 
+A load balancer does not know about the signal, and keeps sending requests until its next health check fails. Use [readiness](operations#readiness) to announce the shutdown first.
+
 ## Server Limits
 
 `serve` and `serve_on` have fixed limits:
@@ -79,7 +81,27 @@ span trace=4f2a id=1.2 parent=1 name=load user
 
 ## Health Checks
 
-`bl.Health` tracks the state of your application. Return `healthz()` and `readyz()` from the endpoints that your load balancer checks:
+### Readiness
+
+Pass `bl.server.Readiness` to have the server answer a readiness check, and delay the shutdown until your load balancer has noticed it:
+
+```blood readiness
+```
+
+The check returns a `200` while the server runs. After a `SIGTERM` it returns a `503`, and the server continues to accept requests until the delay is over. Only then does the [graceful shutdown](operations#graceful-shutdown) begin. There are two options:
+
+- `path` is the path of the check. It defaults to `/readyz`.
+- `delay_ms` is the time to keep serving after a `SIGTERM`. It defaults to `3000`. Set it to more than the interval at which your load balancer checks, multiplied by the number of failures it tolerates.
+
+`SIGINT` (Ctrl-C) and a second signal skip the delay. `serve_on`, `serve_live_on` and `serve_workers_on` accept the same value as their last argument.
+
+The server answers the check itself, so it does not reach your application or the access log. With `serve_workers_on`, it is answered even if all threads are busy.
+
+> A process of [`bl.server.processes`](processes) is killed 10 seconds after the signal. If the delay and the 5 seconds for requests in flight add up to more, pass a longer time in milliseconds as the fourth argument of `processes`.
+
+### Custom Health State
+
+`bl.Health` tracks a state that your application controls. Return `healthz()` and `readyz()` from your own endpoints:
 
 | State | `healthz()` | `readyz()` |
 |---|---|---|
@@ -92,7 +114,7 @@ In the draining state, the load balancer stops sending new requests while the cu
 ```blood health
 ```
 
-> `Health` is not connected to the server. Your application has to call these functions, and a `SIGTERM` does not change the state.
+> `Health` is not connected to the server, and a `SIGTERM` does not change its state.
 
 ## Supervising Background Jobs
 

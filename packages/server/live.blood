@@ -28,10 +28,11 @@ pub layer Sender: bl.Live needs { http.SseHub } {
     fn listeners(topic: str) -> u64 { http.SseHub.subscriber_count(topic) }
 }
 
-priv layer LiveAdapter(limits: Limits): http.Exchange needs { bl.Web, bl.Log, http.SseHub } {
+priv layer LiveAdapter(limits: Limits, ready: Option<str>): http.Exchange needs { bl.Web, bl.Log, http.SseHub, Leaving } {
     fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if ready is .Some(path) { if probe(path, req) is .Some(res) { return http.Outcome.Reply(res.clone()) } }
         let head = read_head(req)
         let bodiless = head.method == "HEAD"
         let resp = match (try std.text.from_utf8_slice(req.body_bytes())) {
@@ -60,24 +61,24 @@ priv layer ParentTicker(place: Option<Place>): http.Ticker needs { std.sys.Poll 
 }
 
 /// Listens until SIGINT or SIGTERM, on an IPv4 address you choose, and holds live responses open.
-pub fn serve_live_on(address: [u8; 4], port: u16, limits: Limits) needs { bl.Web, bl.Log, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, http.SseHub } fails { std.sys.IoError, http.RouteConflict } {
+pub fn serve_live_on(address: [u8; 4], port: u16, limits: Limits, readiness: Option<Readiness> = .None) needs { bl.Web, bl.Log, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, http.SseHub } fails { std.sys.IoError, http.RouteConflict } {
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { std.sys.SignalWatcher.close(move signals) ?? () }
     let place = process()
-    let (server, handle) = bind(address, port, limits, 1_000, place)?
+    let (server, handle) = bind(address, port, limits, 1_000, tick_for(readiness, place), place)?
     defer handle.release()
     bl.Log.line(ready_line(address, handle.port(), place))
-    provide { http.WorkerLane.None, http.PipeLane.None, ParentTicker(place), LiveAdapter(limits) } {
-        server.run_on_signals(signals)?
+    provide { LeavingCell, http.WorkerLane.None, http.PipeLane.None, LiveAdapter(limits, path_of(readiness)) } {
+        run_server(move server, signals, readiness, place)?
     }
 }
 
-priv fn server_config(address: [u8; 4], port: u16, limits: Limits, drain_ms: u64, place: Option<Place>) -> http.ServerConfig {
-    http.ServerConfig { addr: pack(address), port, reuseport: place is .Some(_), tick_ms: tick_ms(place), max_conns: limits.connections, drain_ms, config: http.Config { max_body: limits.body, read_progress_ms: limits.progress_ms } }
+priv fn server_config(address: [u8; 4], port: u16, limits: Limits, drain_ms: u64, tick_ms: Option<u64>, place: Option<Place>) -> http.ServerConfig {
+    http.ServerConfig { addr: pack(address), port, reuseport: place is .Some(_), tick_ms, max_conns: limits.connections, drain_ms, config: http.Config { max_body: limits.body, read_progress_ms: limits.progress_ms } }
 }
 
-priv fn bind(address: [u8; 4], port: u16, limits: Limits, drain_ms: u64, place: Option<Place>) -> (http.BoundServer, http.ServerHandle) needs { bl.Log, std.sys.Net } fails { std.sys.IoError } {
-    match (try http.BoundServer.bind(server_config(address, port, limits, drain_ms, place))) {
+priv fn bind(address: [u8; 4], port: u16, limits: Limits, drain_ms: u64, tick_ms: Option<u64>, place: Option<Place>) -> (http.BoundServer, http.ServerHandle) needs { bl.Log, std.sys.Net } fails { std.sys.IoError } {
+    match (try http.BoundServer.bind(server_config(address, port, limits, drain_ms, tick_ms, place))) {
         .Ok(bound) => move bound
         .Err(e) => fail cannot_listen(address, port, move e)
     }

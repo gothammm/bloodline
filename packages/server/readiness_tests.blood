@@ -1,0 +1,66 @@
+namespace bl.server
+
+priv layer Hello: bl.Web { fn respond(req: bl.Req) -> bl.Resp { bl.Resp.text(200, "app ${req.path}") } }
+
+priv layer HelloWorker: Worker { fn respond(req: bl.Req) -> bl.Resp { provide { Hello } { bl.Web.respond(req) } } }
+
+priv fn code(answer: str) -> str { if answer.len() > 12 { answer[9..12].clone() } else { "none" } }
+
+/// What a load balancer sees before and after a SIGTERM, and how long the server stayed.
+priv fn seen(port: u16) -> str needs { std.sys.Net, std.sys.Clock, std.sys.Process } {
+    let before = code(get(port, "/up"))
+    let from = now_ms()
+    std.sys.Process.kill(std.sys.Process.pid().to_u64(), 15) ?? ()
+    nap(250)
+    let after = code(get(port, "/up"))
+    let app = code(get(port, "/other"))
+    let head = code(send(port, b"HEAD /up HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"))
+    let post = get(port, "/up?x=1")
+    "$before $after $app $head ${code(post)} ${now_ms() - from < 700}"
+}
+
+test "every server announces that it is leaving, and still serves" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, bl.Log.Off, std.sys.Env.Empty, std.sys.Random.Fixed, Hello, HelloWorker, http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 1 }) } {
+        // Before the client's thread starts, so that Linux does not deliver the signal to it.
+        let hold = std.sys.Signals.open([std.sys.Signal.Term])?
+        defer { std.sys.SignalWatcher.close(move hold) ?? () }
+        let here: [u8; 4] = [127, 0, 0, 1]
+        let ready: Option<Readiness> = .Some(Readiness { path: "/up", delay_ms: 800 })
+        for kind in 0..3 {
+            let port = free_port()?
+            let from = now_ms()
+            let said = scope {
+                let client = fork { seen(port) }
+                let served: Option<()> = try {
+                    if kind == 0 { serve_on(here, port, ready)? }
+                    if kind == 1 { serve_live_on(here, port, Limits {}, ready)? }
+                    if kind == 2 { serve_workers_on(here, port, Workers { threads: 1 }, Limits {}, ready)? }
+                }
+                let said = std.tasks.Task.join_ok(move client)
+                if served is .None { "server $kind failed" } else { said }
+            }
+            assert said == "200 503 200 503 503 true"
+            assert now_ms() - from >= 800
+        }
+    }
+}
+
+test "SIGINT, a second signal and the end of the delay stop the server" {
+    provide { std.sys.Signals.Test, std.sys.Clock.Test, std.sys.Poll.Live, LeavingCell } {
+        let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
+        defer { std.sys.SignalWatcher.close(move signals) ?? () }
+        assert leave(signals, 3_000, .None) == .Continue
+        std.sys.Signals.Test.inject(.Term)
+        assert leave(signals, 3_000, .None) == .Continue
+        assert Leaving.since().is_some()
+        assert leave(signals, 0, .None) == .Stop
+        std.sys.Signals.Test.inject(.Term)
+        assert leave(signals, 3_000, .None) == .Stop
+    }
+    provide { std.sys.Signals.Test, std.sys.Clock.Test, std.sys.Poll.Live, LeavingCell } {
+        let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
+        defer { std.sys.SignalWatcher.close(move signals) ?? () }
+        std.sys.Signals.Test.inject(.Int)
+        assert leave(signals, 3_000, .None) == .Stop
+    }
+}

@@ -1,0 +1,67 @@
+/// Tells a load balancer that this server is about to stop, before it stops.
+///
+/// `http` refuses new connections as soon as it is told to stop, so nobody could still ask. With
+/// `Readiness` the server goes on for a while first, and only answers the health check with a 503.
+namespace bl.server
+
+pub struct Readiness {
+    /// The path of the health check. The server answers it, not the application.
+    pub path: str = "/readyz"
+    /// How long to go on serving after SIGTERM, in milliseconds. It should be longer than the load
+    /// balancer takes to notice. SIGINT and a second signal end it early.
+    pub delay_ms: u64 = 3_000
+}
+
+/// How often a server with `Readiness` looks for a signal.
+priv const SIGNAL_MS: u64 = 100
+
+/// Since when the server has been leaving.
+priv service Leaving {
+    fn since() -> Option<u64>
+    fn begin(now_ms: u64)
+}
+
+priv layer LeavingCell: Leaving {
+    let at: std.cell.Cell<Option<u64>> = std.cell.Cell.new(Option<u64>.None)
+    fn since() -> Option<u64> { at.get() }
+    fn begin(now_ms: u64) { at.set(.Some(now_ms)) }
+}
+
+/// The answer to the health check, or `None` for any other request.
+priv fn probe(path: str, req: http.Request) -> Option<http.Response> needs { Leaving } {
+    if (req.method() != .Get && req.method() != .Head) || req.path() != std.bytes.of_str(path) { return .None }
+    let state: bl.HealthState = if Leaving.since() is .Some(_) { .Draining } else { .Ready }
+    .Some(write_response(bl.Health { state }.readyz()))
+}
+
+/// Whether to stop now.
+priv fn leave(signals: std.sys.SignalWatcher, delay_ms: u64, place: Option<Place>) -> http.TickAction needs { Leaving, std.sys.Clock, std.sys.Poll, std.sys.Signals } {
+    if orphaned(place) { return .Stop }
+    let now = now_ms()
+    if (std.sys.Signals.wait(signals, .Some(0)) ?? .None) is .Some(signal) {
+        if signal == .Int || Leaving.since() is .Some(_) { return .Stop }
+        Leaving.begin(now)
+    }
+    if Leaving.since() is .Some(at) && now >= at + delay_ms { .Stop } else { .Continue }
+}
+
+priv layer LeavingTicker(signals: view std.sys.SignalWatcher, delay_ms: u64, place: Option<Place>): http.Ticker needs { Leaving, std.sys.Clock, std.sys.Poll, std.sys.Signals } {
+    fn on_tick(_now_ms: u64) -> http.TickAction { leave(signals, delay_ms, place) }
+}
+
+priv fn path_of(readiness: Option<Readiness>) -> Option<str> {
+    if readiness is .Some(r) { .Some(r.path.clone()) } else { .None }
+}
+
+priv fn tick_for(readiness: Option<Readiness>, place: Option<Place>) -> Option<u64> {
+    if readiness is .Some(_) { .Some(SIGNAL_MS) } else { tick_ms(place) }
+}
+
+/// Serves until a signal, and with `readiness` for a while after it.
+priv fn run_server(move server: http.BoundServer, signals: std.sys.SignalWatcher, readiness: Option<Readiness>, place: Option<Place>) needs { Leaving, http.Exchange, http.SseHub, http.WorkerLane, http.PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, http.RouteConflict } {
+    if readiness is .Some(r) {
+        provide { LeavingTicker(signals, r.delay_ms, place) } { http.BoundServer.run(move server)? }
+    } else {
+        provide { ParentTicker(place) } { http.BoundServer.run_on_signals(move server, signals)? }
+    }
+}

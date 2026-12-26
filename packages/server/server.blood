@@ -12,22 +12,32 @@ namespace bl.server
 pub layer Adapter: http.App needs { bl.Web, bl.Log } {
     fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
 
-    fn handle(mut req: http.Request) -> http.Response {
-        let head = read_head(req)
-        write_response(match (try std.text.from_utf8_slice(req.body_bytes())) {
-            .Ok(body) => bl.Web.respond(bl.Req { body, ..head })
-            .Err(_) => refuse_body(head)
-        })
-    }
+    fn handle(mut req: http.Request) -> http.Response { answer(req) }
+}
+
+/// `Adapter`, which also answers the health check at `path`.
+priv layer ProbedAdapter(path: str): http.App needs { bl.Web, bl.Log, Leaving } {
+    fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
+
+    fn handle(mut req: http.Request) -> http.Response { probe(path, req) ?? answer(req) }
+}
+
+priv fn answer(req: http.Request) -> http.Response needs { bl.Web, bl.Log } {
+    let head = read_head(req)
+    write_response(match (try std.text.from_utf8_slice(req.body_bytes())) {
+        .Ok(body) => bl.Web.respond(bl.Req { body, ..head })
+        .Err(_) => refuse_body(head)
+    })
 }
 
 /// Listens on `127.0.0.1:port` until SIGINT or SIGTERM, then finishes requests in flight.
-pub fn serve(port: u16) needs { bl.Web, bl.Log, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, http.RouteConflict } {
-    serve_on([127, 0, 0, 1], port)?
+/// With `readiness`, it first answers a health check with a 503 for a while.
+pub fn serve(port: u16, readiness: Option<Readiness> = .None) needs { bl.Web, bl.Log, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, http.RouteConflict } {
+    serve_on([127, 0, 0, 1], port, readiness)?
 }
 
 /// Like `serve`, on an IPv4 address you choose. `[0, 0, 0, 0]` listens on every interface.
-pub fn serve_on(address: [u8; 4], port: u16) needs { bl.Web, bl.Log, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, http.RouteConflict } {
+pub fn serve_on(address: [u8; 4], port: u16, readiness: Option<Readiness> = .None) needs { bl.Web, bl.Log, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, http.RouteConflict } {
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { std.sys.SignalWatcher.close(move signals) ?? () }
     let place = process()
@@ -35,6 +45,12 @@ pub fn serve_on(address: [u8; 4], port: u16) needs { bl.Web, bl.Log, std.sys.Env
     let listener = match move opened { .Ok(fd) => fd, .Err(e) => fail cannot_listen(address, port, move e) }
     defer { std.sys.Net.close(move listener) ?? () }
     bl.Log.line(ready_line(address, port, place))
+    if readiness is .Some(r) {
+        provide { LeavingCell, ProbedAdapter(r.path.clone()) } {
+            http.serve_on(listener, http.ServeOptions { tick_ms: .Some(SIGNAL_MS) }) { _ => leave(signals, r.delay_ms, place) }?
+        }
+        return
+    }
     provide { Adapter } {
         http.serve_on_signals(listener, signals, http.ServeOptions { tick_ms: tick_ms(place) }) { _ => tick(place) }?
     }

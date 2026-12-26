@@ -1,4 +1,4 @@
-/// crashy <port> <processes> plain|live|workers|broken
+/// crashy <port> <processes> plain|live|workers|broken [ready]
 namespace crashy
 
 pub layer App: bl.Web needs { std.sys.Process } {
@@ -33,13 +33,14 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
     let port = (std.num.parse_u64(args[0]) ?? 0).to_u16()
     let here: [u8; 4] = [127, 0, 0, 1]
     if bl.server.processes(here, port, std.num.parse_u64(args[1]) ?? 0)? { return }
+    let ready: Option<bl.server.Readiness> = if args.len() > 3 { .Some(bl.server.Readiness { delay_ms: 1_500 }) } else { .None }
     match args[2] {
-        "plain" => provide { bl.Log.Off, App } { bl.server.serve(port)? }
+        "plain" => provide { bl.Log.Off, App } { bl.server.serve(port, ready)? }
         "live" => provide { bl.Log.Off, http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 1 }), bl.server.Sender, App } {
-            bl.server.serve_live_on(here, port, bl.server.Limits {})?
+            bl.server.serve_live_on(here, port, bl.server.Limits {}, ready)?
         }
         "workers" => provide { bl.Log.Off, std.tasks.PoolTasks, OnWorkers } {
-            bl.server.serve_workers_on(here, port, bl.server.Workers {}, bl.server.Limits {})?
+            bl.server.serve_workers_on(here, port, bl.server.Workers { threads: 1 }, bl.server.Limits {}, ready)?
         }
         _ => fail std.sys.io(.Invalid, "broken on purpose")
     }
