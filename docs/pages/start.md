@@ -47,7 +47,7 @@ Package {
             name: "bl"
             source: .Git {
                 url: "https://github.com/anything-that-has-blood/bloodline.git"
-                tag: "v0.4.0"
+                tag: "v0.5.0"
                 path: "packages/core"
             }
             caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
@@ -56,7 +56,7 @@ Package {
             name: "bl.server"
             source: .Git {
                 url: "https://github.com/anything-that-has-blood/bloodline.git"
-                tag: "v0.4.0"
+                tag: "v0.5.0"
                 path: "packages/server"
             }
             caps: [

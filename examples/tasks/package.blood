@@ -1,7 +1,7 @@
 /// A small task tracker: SQLite, JSON, sessions and CSRF on the full Bloodline stack.
 Package {
     name: "tasks"
-    version: "0.4.0"
+    version: "0.5.0"
     entry: "tasks.main"
     deps: [
         Dep { name: "bl", source: .Path { path: "../../packages/core" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }

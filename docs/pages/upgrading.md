@@ -1,6 +1,12 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline.
 
+## From 0.4 to 0.5
+
+Version 0.5 adds a [login without accounts](login#without-accounts) to `bl.auth`, for applications that have accounts and sessions of their own. No code has to change.
+
+Change `tag` to `"v0.5.0"` for all Bloodline packages, and run `blood pkg lock`. Version 0.5 requires Blood 0.0.23, as version 0.4 does.
+
 ## From 0.3 to 0.4
 
 Version 0.4 adds [authentication](login), [database support](database) with [migrations](migrations), [deadlines and a circuit breaker](resilience) and [query diagnostics](diagnostics), [background jobs](jobs), [deferred responses](later), [rate limiting](ratelimit) and an [MCP server](mcp). Most applications only need to change their manifest.

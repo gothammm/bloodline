@@ -85,7 +85,7 @@ All packages live in this repository and are released together under one version
 With Blood's own command, and nothing else to install first:
 
 ```sh
-blood pkg add github:anything-that-has-blood/bloodline@v0.4.0 --path packages/auth --name bl.auth --caps ...
+blood pkg add github:anything-that-has-blood/bloodline@v0.5.0 --path packages/auth --name bl.auth --caps ...
 ```
 
 Blood fetches that package and the ones it needs, and nothing more. Tried on 2026-12-26 with version 0.2.0: `bl` alone is one package, and `bl.server` adds Blood's HTTP packages but no database code.
