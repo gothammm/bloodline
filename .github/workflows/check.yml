@@ -22,8 +22,8 @@ jobs:
       - name: Install Blood
         run: sh scripts/install_blood.sh
 
-      - name: Check
-        run: sh scripts/check.sh
+      - name: Check and test
+        run: sh scripts/check.sh tests
 
       # Bloodwork is pinned to a commit, and built from source.
       - name: Measure coverage
@@ -42,6 +42,19 @@ jobs:
         with:
           name: badges
           path: ${{ runner.temp }}/badges
+
+  # At the same time as `check`, because building every program takes most of the time.
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Blood
+        run: sh scripts/install_blood.sh
+
+      - name: Build, and try the failures
+        run: sh scripts/check.sh builds
 
   # A job of its own, so that nothing else uses the machine while it measures.
   speed:

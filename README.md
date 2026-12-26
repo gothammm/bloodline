@@ -73,7 +73,7 @@ Install Blood 0.0.23 as described in [Getting started](docs/pages/start.md), inc
 ```sh
 blood pkg fetch        # once, to download the locked packages
 blood test             # run the tests
-sh scripts/check.sh    # run the checks CI runs
+sh scripts/check.sh    # run the checks CI runs (`tests` or `builds` runs one half)
 ```
 
 CI also measures which lines the tests run, with [Bloodwork](https://github.com/gothammm/bloodwork), and fails below 90%. To see the missed lines, build it as its README shows and run:
