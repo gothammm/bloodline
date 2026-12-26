@@ -1,0 +1,99 @@
+/// Serves requests on a pool of worker threads, so that a handler that blocks does not stop the
+/// event loop.
+namespace bl.server
+
+/// Handles requests on worker threads, several at a time. Implement it as a layer that provides what
+/// one request needs, such as a database connection from a pool, and calls `bl.Web.respond`:
+///
+///   pub layer Pooled(pool: sql.pg.Pool): bl.server.Worker needs { std.sys.Net, ... } {
+///       fn respond(req: bl.Req) -> bl.Resp {
+///           provide { sql.pg.Pooled(pool), bl.Log.Stderr, App } { bl.Web.respond(req) }
+///       }
+///   }
+pub shareable service Worker {
+    fn respond(req: bl.Req) -> bl.Resp
+}
+
+@derive(Copy)
+pub struct Workers {
+    /// How many requests run at once.
+    pub threads: u64 = 4
+    /// How many requests are admitted, running and queued together. Further ones are a 503.
+    pub max_in_flight: u64 = 256
+    /// How long a request may wait for a thread before it is a 503, in milliseconds.
+    pub queue_timeout_ms: u64 = 5_000
+}
+
+/// Listens on an IPv4 address until SIGINT or SIGTERM, and runs every request on a worker thread.
+/// Provide `std.tasks.PoolTasks` for the threads.
+/// `limits.heartbeat_ms` and `limits.waiting` have no effect: a live response is a 501 here.
+pub fn serve_workers_on(address: [u8; 4], port: u16, workers: Workers, limits: Limits) needs { Worker, bl.Log, std.tasks.Tasks, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError } {
+    if workers.threads == 0 || workers.max_in_flight == 0 { fail std.sys.io(.Invalid, "worker threads and max_in_flight must be at least 1") }
+    // Before the threads start: on Linux a thread only inherits a blocked signal, and one that does
+    // not have it blocked would end the process instead of letting it drain.
+    let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
+    defer { std.sys.SignalWatcher.close(move signals) ?? () }
+    provide { http.SseHub.None, http.PipeLane.None, WorkerAdapter(workers.queue_timeout_ms) } {
+        let most = http.WorkerPool.max_workers()
+        if workers.threads > most { fail std.sys.io(.Invalid, "${workers.threads} worker threads, but this machine allows $most") }
+        let config = http.WorkerConfig { workers: workers.threads, offload: http.OffloadOptions { max_in_flight: workers.max_in_flight } }
+        let pool = http.WorkerPool.new(config) ?? fail std.sys.io(.Invalid, "worker threads")
+        defer pool.release()
+        let place = process()
+        let (server, handle) = bind(address, port, limits, 5_000, place)?
+        defer handle.release()
+        bl.Log.line(ready_line(address, handle.port(), place))
+        let failed: Option<std.sys.IoError> = scope {
+            let running = fork { pool.run() }
+            defer pool.close()
+            let result: Option<std.sys.IoError> = try {
+                provide { http.WorkerLane.FromPool(pool), ParentTicker(place), WorkerRoutes(limits.body) } {
+                    server.run_on_signals(signals)?
+                }
+                .None
+            } catch {
+                std.sys.IoError { kind, path } => .Some(std.sys.io(kind, path)),
+                e => .Some(std.sys.io(.Invalid, "worker routes: $e")),
+            }
+            pool.close()
+            std.tasks.Task.join_ok<()>(move running)
+            result
+        }
+        if failed is .Some(e) { fail e }
+    }
+}
+
+priv const METHODS: [http.Method; 9] = [.Get, .Head, .Post, .Put, .Delete, .Patch, .Options, .Trace, .Query]
+
+/// Sends every request to the workers.
+priv layer WorkerRoutes(max_body: u64): http.Exchange needs { bl.Log } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let id: u32 = 0
+        for method in METHODS {
+            id += 1 // each route needs an id of its own
+            b.add_with_plan(method, "/*path", id, http.BodyPlan.Worker { max_bytes: .Some(max_body) })?
+        }
+    }
+
+    /// Only for a path that the pattern above does not match, such as one with a `..` segment. It must
+    /// not reach the app here, where it would block the event loop.
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        http.Outcome.Reply(write_response(bl.access_log(bl.Req { trace_id: "untraced", ..read_head(req) }) { r =>
+            bl.secure_headers(r) { _ => bl.Fail.NotFound.to_resp() }
+        }))
+    }
+}
+
+priv layer WorkerAdapter(queue_timeout_ms: u64): http.WorkerHandler needs { Worker, std.sys.Clock } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if now_ms().saturating_sub(meta.start_ns / 1_000_000) > queue_timeout_ms {
+            return http.Outcome.Reply(http.Response.empty(503).with_added_header("retry-after", "1"))
+        }
+        let head = read_head(req)
+        let resp = match (try std.text.from_utf8_slice(req.body_bytes())) {
+            .Ok(body) => Worker.respond(bl.Req { body, ..head })
+            .Err(_) => bl.secure_headers(head) { _ => bl.Fail.BadRequest.to_resp() }
+        }
+        http.Outcome.Reply(if resp.topic == "" { write_response(resp) } else { http.Response.empty(501) })
+    }
+}

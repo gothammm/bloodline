@@ -20,7 +20,7 @@ answers() { [ -n "$(get /)" ]; }
 gone() { for p in $1; do case $(ps -o stat= -p "$p" || true) in '' | *Z*) ;; *) return 1 ;; esac; done; }
 start() { "$app" "$port" "$1" "$2" 2>"$log" & pid=$!; }
 
-for mode in plain live; do
+for mode in plain live workers; do
     start 3 $mode
     within "$mode: three children" has 3
     within "$mode: an answer" answers
@@ -44,7 +44,7 @@ for mode in plain live; do
     within "$mode: a second start on the same port" answers
     # One process at a time: the one that sleeps also has to finish.
     get /slow >"$log.slow" & slow=$!
-    sleep 0.3
+    sleep 0.3 # let it start
     kids=$(children)
     kill -TERM "$pid"
     code=0; wait "$pid" || code=$?
@@ -65,5 +65,6 @@ start 2 plain
 within "an answer" answers
 code=0; "$app" "$port" 2 plain 2>"$log" || code=$?
 [ "$code" -ne 0 ] || fail "a second server took a port in use"
+grep -q "cannot listen on port $port" "$log" || fail "no reason for the port in the log"
 kill -TERM "$pid"; wait "$pid"
 echo "ok: a port in use"

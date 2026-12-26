@@ -64,11 +64,27 @@ pub fn serve_live_on(address: [u8; 4], port: u16, limits: Limits) needs { bl.Web
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { std.sys.SignalWatcher.close(move signals) ?? () }
     let place = process()
-    let config = http.ServerConfig { addr: pack(address), port, reuseport: place is .Some(_), tick_ms: tick_ms(place), max_conns: limits.connections, drain_ms: 1000, config: http.Config { max_body: limits.body, read_progress_ms: limits.progress_ms } }
-    let (server, handle) = http.BoundServer.bind(config)?
+    let (server, handle) = bind(address, port, limits, 1_000, place)?
     defer handle.release()
     bl.Log.line(ready_line(address, handle.port(), place))
     provide { http.WorkerLane.None, http.PipeLane.None, ParentTicker(place), LiveAdapter(limits) } {
         server.run_on_signals(signals)?
     }
+}
+
+priv fn server_config(address: [u8; 4], port: u16, limits: Limits, drain_ms: u64, place: Option<Place>) -> http.ServerConfig {
+    http.ServerConfig { addr: pack(address), port, reuseport: place is .Some(_), tick_ms: tick_ms(place), max_conns: limits.connections, drain_ms, config: http.Config { max_body: limits.body, read_progress_ms: limits.progress_ms } }
+}
+
+priv fn bind(address: [u8; 4], port: u16, limits: Limits, drain_ms: u64, place: Option<Place>) -> (http.BoundServer, http.ServerHandle) needs { bl.Log, std.sys.Net } fails { std.sys.IoError } {
+    match (try http.BoundServer.bind(server_config(address, port, limits, drain_ms, place))) {
+        .Ok(bound) => move bound
+        .Err(e) => fail cannot_listen(address, port, move e)
+    }
+}
+
+/// Logs why the port cannot be used, because Blood shows only the type of an error that `main` fails with.
+priv fn cannot_listen(a: [u8; 4], port: u16, move e: std.sys.IoError) -> std.sys.IoError needs { bl.Log } {
+    bl.Log.line("cannot listen on ${a[0]}.${a[1]}.${a[2]}.${a[3]}:$port: $e")
+    e
 }

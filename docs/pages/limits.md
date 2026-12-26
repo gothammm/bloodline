@@ -11,7 +11,7 @@ lead: What Bloodline does not do yet, and how fast the rest is.
 
 - **Binary uploads.** A request body is UTF-8 text, and one that is not is a 400. Responses can be anything.
 - **Cleaning up old sessions.** A session [ends after 14 days](sessions#when-a-session-ends), but its file stays on disk unless its cookie is used again.
-- **Concurrent handlers and timeouts.** The server runs one handler at a time, so a slow one holds up every other request.
+- **Concurrent handlers and timeouts.** `serve` runs one handler at a time, so a slow one holds up every other request. [Worker threads](workers) run several at once, but nothing interrupts a handler that takes too long.
 - **WebSockets and streaming.** Each response is sent whole, except for [live updates](live).
 - **HTTP/2 and HTTPS.** The server speaks HTTP/1.1. A proxy can add both.
 - **Server settings.** Except with [live updates](live#serve-it), its [limits](operations#server-limits), such as 1 MiB for a body, are fixed.

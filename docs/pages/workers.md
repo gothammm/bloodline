@@ -1,0 +1,72 @@
+title: Worker threads
+lead: Run handlers on a thread pool, so that blocking I/O does not stall the event loop.
+
+By default, `bl.server.serve` runs every handler on the event loop, one at a time. This is the fastest option for handlers that only compute, but a handler that waits for a database holds up every other request in the process. `bl.server.serve_workers_on` keeps the event loop for network I/O and runs each handler on a pool of worker threads, `4` by default.
+
+> `bl.server.serve_workers_on` is unreleased. It ships in the version after 0.2.0.
+
+## Quick Start
+
+Your application does not change. It declares the services it needs, such as `sql.Db`, and is free to block:
+
+```blood workers-app
+```
+
+Implement `bl.server.Worker` to connect the application to the pool. Its `respond` runs once per request on a worker thread, and provides everything that a single request needs:
+
+```blood workers-layer
+```
+
+Then pass that layer to `serve_workers_on`, together with `std.tasks.PoolTasks` for the threads:
+
+```blood workers-serve
+```
+
+## Sharing State Between Requests
+
+Worker threads run in parallel, so a `Worker` layer can only hold services that are declared `shareable`. `sql.Db` is not one of them, because it represents a single connection. A `sql.pg.Pool` can be shared, which is why the layer above holds the pool and provides `sql.pg.Pooled(pool)` inside `respond`. Each request checks out a connection and returns it when it is done.
+
+Host services that are not shareable, such as `std.sys.Env`, are not available in a worker at all. Read [settings](settings) in `main` and pass the values to the layer.
+
+## Pool Size
+
+`threads` sets how many requests can run at the same time. It defaults to `4`.
+
+```text
+bl.server.Workers { threads: 16 }
+```
+
+Threads are only useful if each has a connection to work with, so give the connection pool at least the same size. When you also run [multiple processes](processes), both numbers apply per process.
+
+## Load Shedding
+
+Requests that cannot start immediately wait in a queue. Two options limit it, and requests past either limit receive a `503` with a `Retry-After` header:
+
+- `max_in_flight` is the number of requests admitted at once, both running and queued. It defaults to `256`. Requests over the limit are rejected without queueing.
+- `queue_timeout_ms` is the longest a request can wait for a thread. It defaults to `5000`. A request that waited longer is rejected without calling your handler, since the client has most likely given up.
+
+```text
+bl.server.Workers { threads: 16, max_in_flight: 512, queue_timeout_ms: 2_000 }
+```
+
+Rejected requests do not reach your application, so they do not appear in the access log.
+
+> There is no timeout for a handler that is already running. Set one on the database connection.
+
+## When to Use Workers
+
+Handing a request to another thread has a cost. The numbers below are from an M4 Pro with 64 connections and an optimized build, for a handler that returns a short string:
+
+| | Requests per second | p99 |
+|---|---|---|
+| `serve` | 139,000 | 0.8 ms |
+| `serve_workers_on` | 86,000 | 5.5 ms |
+
+Use workers when handlers wait for something: a networked database, an HTTP API or a slow disk. Stay with `serve` when they do not, and scale with [multiple processes](processes) instead.
+
+## Limitations
+
+- [Live responses](live) are not supported and return a `501`. Use `serve_live_on`.
+- Paths with a `.` or `..` segment, and paths where a segment ends in a dot or a space, return a `404` without reaching your application.
+- A trap in a worker still terminates the process. Combine workers with [multiple processes](processes) to recover from it.
+- On Linux, signals are only blocked in threads that start after `serve_workers_on` opens its signal handler. If you start threads of your own before that call, a `SIGTERM` can terminate the process without draining.

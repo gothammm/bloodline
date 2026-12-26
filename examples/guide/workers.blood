@@ -1,0 +1,69 @@
+namespace workers
+
+// docs: workers-app
+@derive(sql.Row)
+struct Count { n: i64 }
+
+pub layer Counter: bl.Web needs { sql.Db } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.recover(try count(req))
+    }
+}
+
+priv fn count(req: bl.Req) -> bl.Resp needs { sql.Db } fails { bl.Fail } {
+    if req.path != "/count" { fail .NotFound }
+    // Blocks this thread until the database answers. Other requests keep running.
+    match (try sql.query_one<Count>("SELECT count(*)::bigint AS n FROM pg_stat_activity", [])) {
+        .Ok(row) => bl.Resp.text(200, "${row.n}")
+        .Err(_) => fail .Internal
+    }
+}
+// docs: end
+
+// docs: workers-layer
+pub layer Pooled(pool: sql.pg.Pool): bl.server.Worker needs {
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio
+} {
+    fn respond(req: bl.Req) -> bl.Resp {
+        // Runs once per request, on a worker thread.
+        provide { bl.Log.Stderr, sql.pg.Pooled(pool), Counter } {
+            bl.access_log(req) { r => bl.Web.respond(r) }
+        }
+    }
+}
+// docs: end
+
+// docs: workers-serve
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error } {
+    let threads: u64 = 8
+    let url = std.sys.Env.var("DATABASE_URL") ?? "postgres://postgres@127.0.0.1/postgres"
+    let pool = sql.pg.Pool.open_url(url)?
+    defer sql.pg.Pool.close(move pool)
+
+    provide { bl.Log.Stderr, std.tasks.PoolTasks, Pooled(pool) } {
+        bl.server.serve_workers_on(
+            [127, 0, 0, 1], 8080,
+            bl.server.Workers { threads },
+            bl.server.Limits {},
+        )?
+    }
+}
+// docs: end
+
+priv layer NoDb: sql.Db {
+    fn dialect() -> sql.Dialect { .Postgres }
+    fn run(_tx: sql.TxScope, _kind: sql.BatchKind, _s: str, _params: [sql.Val], _id: u64) -> sql.BatchOut fails { sql.Error } { fail .Connection }
+    fn run_batch(_tx: sql.TxScope, _ops: [sql.BatchOp]) -> Vec<sql.BatchOut> fails { sql.Error } { fail .Connection }
+    fn exec_script(_s: str) fails { sql.Error } { fail .Connection }
+    fn begin(_mode: sql.TxMode) -> u64 fails { sql.Error } { fail .Connection }
+    fn commit(_id: u64) fails { sql.Error } { fail .Connection }
+    fn rollback(_id: u64) fails { sql.Error } { fail .Connection }
+    fn run_savepoint(_id: u64, _op: sql.SavepointOp, _seq: u64) fails { sql.Error } { fail .Connection }
+}
+
+test "a database that is gone is a 500, and unknown paths a 404" {
+    provide { NoDb, Counter } {
+        assert bl.Web.respond(bl.Req.get("/count")).status == 500
+        assert bl.Web.respond(bl.Req.get("/nope")).status == 404
+    }
+}

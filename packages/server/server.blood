@@ -31,7 +31,8 @@ pub fn serve_on(address: [u8; 4], port: u16) needs { bl.Web, bl.Log, std.sys.Env
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { std.sys.SignalWatcher.close(move signals) ?? () }
     let place = process()
-    let listener = if place is .Some(_) { http.listen_reuseport_on(pack(address), port)? } else { http.listen_on(pack(address), port)? }
+    let opened = if place is .Some(_) { try http.listen_reuseport_on(pack(address), port) } else { try http.listen_on(pack(address), port) }
+    let listener = match move opened { .Ok(fd) => fd, .Err(e) => fail cannot_listen(address, port, move e) }
     defer { std.sys.Net.close(move listener) ?? () }
     bl.Log.line(ready_line(address, port, place))
     provide { Adapter } {

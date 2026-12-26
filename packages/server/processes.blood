@@ -38,7 +38,13 @@ pub fn processes(address: [u8; 4], port: u16, count: u64) -> bool needs { std.sy
     if count == 0 || count > MOST { fail std.sys.io(.Invalid, "$count processes, instead of 1 to $MOST") }
     if port == 0 { fail std.sys.io(.Invalid, "multiple processes require a fixed port") }
     // The children share the port, so they would not notice another program on it.
-    std.sys.Net.close(http.listen_on(pack(address), port)?)?
+    match (try http.listen_on(pack(address), port)) {
+        .Ok(fd) => std.sys.Net.close(move fd)?
+        .Err(e) => {
+            std.sys.Stdio.eprintln("cannot listen on port $port: $e")
+            fail e
+        }
+    }
     let code = watch(this_program()?, address, port, count)?
     if code != 0 { std.sys.Process.exit(code) }
     true

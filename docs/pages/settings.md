@@ -1,41 +1,45 @@
 title: Settings
-lead: Typed configuration from environment variables and `.env` files, validated at startup.
+lead: Load typed settings from environment variables and `.env` files, and validate them at startup.
 
-> **Unreleased.** `bl.settings` ships in the version after 0.2.0.
+`bl.settings.load` fills a struct from the environment, `.env.local` and `.env`. If any setting is missing or malformed, it reports all of them at once and your application does not start.
 
-## Define a schema
+> `bl.settings` is unreleased. It ships in the version after 0.2.0.
 
-Derive `config.Config` on a struct. Supported field types are `str`, `bool`, `u16`, `u64`, `i64` and `std.Redacted<str>`. A field without a default is required.
+## Quick Start
+
+Derive `config.Config` for a struct, and load it in `main`:
 
 ```blood settings
 ```
 
-`load` reads all sources once and returns the struct. There is no global configuration state: pass the values to the layers that need them.
-
-## Precedence
-
-Highest first:
-
-| Source | Typical use |
-|---|---|
-| Process environment | Deployment configuration, one-off overrides: `PORT=9000 blood run` |
-| `.env.local` | Machine-specific overrides, not committed |
-| `.env` | Development defaults, not committed |
-| Field default | Values that rarely change |
-
-Both files are optional and resolved relative to the working directory. Pass a directory to override it: `load<Settings>("conf")`.
-
-The parser supports comments, quoted values and the `export` prefix:
-
 ```text .env
-# local database
+# local development
 DATABASE_URL=app.db
-export GOOGLE_CLIENT_SECRET="..."
+GOOGLE_CLIENT_SECRET="..."
+```
+
+A field without a default value is required. Fields can be of type `str`, `bool`, `u16`, `u64`, `i64` or `std.Redacted<str>`.
+
+Settings are plain values without global state. Pass them to the functions and layers that need them.
+
+## Loading Order
+
+When a setting is defined in more than one place, the first of these wins:
+
+1. The process environment
+2. `.env.local`, for overrides on your own machine
+3. `.env`, for the defaults of the project
+4. The default value of the field
+
+Variables that are set in production therefore always take precedence over a file. Both files are optional, and are read from the working directory. To load them from another directory, pass its path:
+
+```text
+let settings = bl.settings.load<Settings>("conf")?
 ```
 
 ## Validation
 
-`load` collects every missing and malformed setting, writes the report to standard error and fails with `config.Error`. Propagated from `main`, that terminates the process with exit status 1:
+`load` checks every field before it fails, so you can fix all problems in one go. The report goes to standard error:
 
 ```text
 configuration error (3 issues):
@@ -45,34 +49,39 @@ configuration error (3 issues):
 blood failure: config.Error
 ```
 
-Values are redacted for all settings, not only for `std.Redacted` fields.
+Values are never part of the report, whether or not the field is a secret.
 
 ## Secrets
 
-- Declare credentials as `std.Redacted<str>`. Its `Show` implementation omits the value; `expose()` returns it.
-- Exclude the files from version control and commit a `.env.example` that lists the keys:
+Declare credentials as `std.Redacted<str>`. Printing or logging such a value shows a placeholder, and `expose()` returns the actual string:
+
+```text
+let secret = settings.google_secret.expose()
+```
+
+Keep both files out of version control, and commit a `.env.example` that lists the names without values:
 
 ```text .gitignore
 .env
 .env.local
 ```
 
-[`serve_file`](files) never serves dotfiles.
+> [`serve_file`](files) never serves files whose name starts with a dot, so a `.env` in a public folder is not exposed.
 
-## Install
+## Installation
 
-`bl.settings` depends on Blood's `config` package, which also provides the derive. Declare both in `package.blood`:
+`bl.settings` is a separate package. It uses `config` from Blood's standard packages, which you also need for the derive:
 
-```text
+```text package.blood
 Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
 Dep { name: "bl.settings", source: ..., caps: [.Env, .Fs, .Stdio] }
 ```
 
-With `blood pkg add`, install `config` first. Otherwise the resolver requires an explicit `Grant` for the transitive dependency.
+> If you use `blood pkg add`, add `config` first. Otherwise Blood asks you to approve it as a transitive dependency of `bl.settings`.
 
 ## Testing
 
-Provide an in-memory filesystem and environment:
+Provide an in-memory file system and environment, and set exactly what the test needs:
 
 ```blood settings-test
 ```

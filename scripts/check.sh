@@ -14,7 +14,7 @@ python3 docs/build.py
 # One at a time: nothing says that two blood commands can safely share one store.
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-for entry in hello.main settings.main processes.main crashy.main api.main tasks.main docs.main; do
+for entry in hello.main settings.main processes.main workers.main crashy.main api.main tasks.main docs.main; do
     blood build "$entry" -o "$out/${entry%.main}"
 done
 

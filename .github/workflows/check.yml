@@ -27,7 +27,7 @@ jobs:
       - name: Install Blood
         run: |
           cd "$RUNNER_TEMP"
-          curl -fsSLO "https://github.com/anomalyco/blood/raw/v$BLOOD_VERSION/tools/install/install.sh"
+          curl -fsSLO --retry 5 --retry-all-errors "https://github.com/anomalyco/blood/raw/v$BLOOD_VERSION/tools/install/install.sh"
           echo "$INSTALLER_SHA256  install.sh" | sha256sum -c -
           # The script checks the archive against the release's SHA256SUMS.txt.
           sh install.sh --version "$BLOOD_VERSION"

@@ -1,0 +1,157 @@
+namespace bl.server
+
+/// Counts how many requests run at once, and lets a test stop the server.
+priv shareable service Desk {
+    fn enter() -> u64
+    fn leave()
+    fn most() -> u64
+}
+
+priv layer DeskMem: Desk {
+    let now: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    let peak: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn enter() -> u64 {
+        let n = now.fetch_add(1, std.sync.Ordering.AcqRel) + 1
+        // Only a test reads it, once all requests are done.
+        if n > peak.load(std.sync.Ordering.Acquire) { peak.store(n, std.sync.Ordering.Release) }
+        n
+    }
+    fn leave() { let _ = now.fetch_sub(1, std.sync.Ordering.AcqRel) }
+    fn most() -> u64 { peak.load(std.sync.Ordering.Acquire) }
+}
+
+priv layer DeskWorker: Worker needs { Desk } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        let _ = Desk.enter()
+        defer Desk.leave()
+        match req.path {
+            "/slow" => { nap(400); bl.Resp.text(200, "slow") }
+            "/live" => bl.Resp.live("topic")
+            _ => bl.Resp.text(200, "${req.method} ${req.path} q=${req.query("q") ?? ""} body=${req.body}")
+        }
+    }
+}
+
+priv fn nap(ms: u64) {
+    let flag = std.sync.WaitFlag.new()
+    let _ = flag.wait_timeout(ms * 1_000_000)
+}
+
+/// The answer to raw `bytes`, read until the server closes the connection.
+priv fn send(port: u16, bytes: [u8]) -> str needs { std.sys.Net } {
+    for _ in 0..500 {
+        let answer: Option<str> = try {
+            let conn = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+            defer { std.sys.Net.close(move conn) ?? () }
+            std.sys.Net.send(conn, bytes)?
+            let all = std.bytes.Bytes.new()
+            while std.sys.Net.recv(conn, mut all)? > 0 {}
+            std.text.from_utf8_lossy(all.view_of())
+        }
+        if answer is .Some(a) { return a }
+        nap(10)
+    }
+    "the server never answered"
+}
+
+priv fn get(port: u16, path: str) -> str needs { std.sys.Net } {
+    send(port, std.bytes.of_str("GET $path HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"))
+}
+
+/// Serves until `body` returns, then stops the server with a real SIGTERM.
+priv fn serving(workers: Workers, body: u16 -> str from {}) -> str needs { Worker, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Process } fails { std.sys.IoError } {
+    let port = free_port()?
+    // Before the client's thread starts, so that Linux does not deliver the signal to it.
+    let hold = std.sys.Signals.open([std.sys.Signal.Term])?
+    defer { std.sys.SignalWatcher.close(move hold) ?? () }
+    provide { bl.Log.Off, std.sys.Env.Empty } {
+        scope {
+            let client = fork {
+                let said = body(port)
+                std.sys.Process.kill(std.sys.Process.pid().to_u64(), 15) ?? ()
+                said
+            }
+            let served: Option<()> = try serve_workers_on([127, 0, 0, 1], port, workers, Limits { body: 64 })
+            let said = std.tasks.Task.join_ok(move client)
+            if served is .None { "the server failed" } else { said }
+        }
+    }
+}
+
+test "a worker gets the method, path, query and body, and the connection stays open" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker } {
+        let said = serving(Workers {}) { port =>
+            send(port, b"POST /a/b?q=x%20y HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhelloDELETE /c HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+        }?
+        assert said.contains("POST /a/b q=x y body=hello")
+        assert said.contains("DELETE /c q= body=")
+    }
+}
+
+test "slow requests run at the same time, and a quick one does not wait for them" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker } {
+        let said = serving(Workers { threads: 4 }) { port =>
+            scope {
+                let _ = get(port, "/warm")
+                let one = fork { get(port, "/slow") }
+                let two = fork { get(port, "/slow") }
+                let three = fork { get(port, "/slow") }
+                nap(100)
+                let before = now_ms()
+                let quick = get(port, "/quick")
+                let took = now_ms() - before
+                let done: u64 = 0
+                if std.tasks.Task.join_ok(move one).ends_with("slow") { done += 1 }
+                if std.tasks.Task.join_ok(move two).ends_with("slow") { done += 1 }
+                if std.tasks.Task.join_ok(move three).ends_with("slow") { done += 1 }
+                if quick.contains("GET /quick") && took < 200 { "quick, and $done slow" } else { "quick took $took ms" }
+            }
+        }?
+        assert said == "quick, and 3 slow"
+        assert Desk.most() == 4
+    }
+}
+
+test "requests over the limit, and those that wait too long, are a 503" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker } {
+        let said = serving(Workers { threads: 1, max_in_flight: 2, queue_timeout_ms: 100 }) { port =>
+            scope {
+                let _ = get(port, "/warm")
+                let first = fork { get(port, "/slow") }
+                nap(100)
+                let waits = fork { get(port, "/late") }
+                nap(100)
+                let over = get(port, "/over")
+                let waited = std.tasks.Task.join_ok(move waits)
+                let ran = std.tasks.Task.join_ok(move first)
+                "${over[9..12]} ${waited[9..12]} ${ran[9..12]} ${std.text.lower(waited).contains("retry-after: 1")}"
+            }
+        }?
+        assert said == "503 503 200 true"
+        assert Desk.most() == 1
+    }
+}
+
+test "what a worker cannot serve is refused" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker } {
+        let said = serving(Workers {}) { port =>
+            let live = get(port, "/live")
+            let odd = get(port, "/a%2Fb")
+            let up = get(port, "/a/../b")
+            let long = send(port, std.bytes.of_str("POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 65\r\nConnection: close\r\n\r\n${std.text.repeat("a", 65)}"))
+            let bytes = send(port, b"POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\nConnection: close\r\n\r\n\xff\xfe")
+            "${live[9..12]} ${odd[9..12]} ${up[9..12]} ${long[9..12]} ${bytes[9..12]} ${std.text.lower(up).contains("x-content-type-options")}"
+        }?
+        assert said == "501 400 404 413 400 true"
+    }
+}
+
+test "serve_workers_on refuses settings that cannot work" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Test, std.sys.Env.Empty, bl.Log.Off, DeskMem, DeskWorker } {
+        for bad in [Workers { threads: 0 }, Workers { max_in_flight: 0 }, Workers { threads: 100_000 }] {
+            let served: Option<()> = try serve_workers_on([127, 0, 0, 1], 0, bad, Limits {})
+            assert served.is_none()
+        }
+        assert std.sys.Signals.Test.open_count() == 0
+    }
+}

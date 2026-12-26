@@ -1,7 +1,7 @@
-/// crashy <port> <processes> plain|live|broken
+/// crashy <port> <processes> plain|live|workers|broken
 namespace crashy
 
-pub layer App: bl.Web needs { std.sys.Process, std.sys.Env } {
+pub layer App: bl.Web needs { std.sys.Process } {
     fn respond(req: bl.Req) -> bl.Resp {
         match req.path {
             "/trap" => {
@@ -12,14 +12,19 @@ pub layer App: bl.Web needs { std.sys.Process, std.sys.Env } {
                 let _ = try std.sys.Process.run_status(nap())
                 bl.Resp.text(200, "slept")
             }
-            _ => bl.Resp.text(200, "${std.sys.Process.pid()} ${bl.server.process_index()}")
+            _ => bl.Resp.text(200, "${std.sys.Process.pid()}")
         }
     }
 }
 
+/// The same app, on worker threads.
+pub layer OnWorkers: bl.server.Worker needs { std.sys.Process } {
+    fn respond(req: bl.Req) -> bl.Resp { provide { App } { bl.Web.respond(req) } }
+}
+
 priv fn nap() -> std.sys.Command {
     let command = std.sys.command("/bin/sleep")
-    command.args = ["1"]
+    command.args = ["2"]
     command
 }
 
@@ -32,6 +37,9 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
         "plain" => provide { bl.Log.Off, App } { bl.server.serve(port)? }
         "live" => provide { bl.Log.Off, http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 1 }), bl.server.Sender, App } {
             bl.server.serve_live_on(here, port, bl.server.Limits {})?
+        }
+        "workers" => provide { bl.Log.Off, std.tasks.PoolTasks, OnWorkers } {
+            bl.server.serve_workers_on(here, port, bl.server.Workers {}, bl.server.Limits {})?
         }
         _ => fail std.sys.io(.Invalid, "broken on purpose")
     }

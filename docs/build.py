@@ -27,7 +27,7 @@ REPO = "https://github.com/gothammm/bloodline"
 NAV = [
     ("Learn", ["start", "api", "routing", "handlers", "layers"]),
     ("Build", ["sessions", "files", "live", "typescript", "testing"]),
-    ("Run", ["settings", "processes", "operations", "limits", "upgrading"]),
+    ("Run", ["settings", "processes", "workers", "operations", "limits", "upgrading"]),
     ("Example", ["tasks"]),
 ]
 ORDER = [slug for _, slugs in NAV for slug in slugs]
