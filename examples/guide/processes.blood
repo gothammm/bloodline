@@ -1,0 +1,11 @@
+namespace processes
+
+// docs: processes
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict } {
+    if bl.server.processes([127, 0, 0, 1], 8080, 4)? { return }
+
+    provide { bl.Log.Stderr, hello.App } {
+        bl.server.serve(8080)?
+    }
+}
+// docs: end

@@ -1,0 +1,258 @@
+/// Process supervision: runs the program as multiple processes on one port and restarts any that exit.
+///
+/// No code can catch a trap, but another process can start the server again. The parent never
+/// serves. It holds the standard input of each child open, so a child that sees it closed has lost
+/// its parent and stops. That works even when the parent is killed.
+///
+/// The approach follows the supervisor of https://github.com/tunnckoCoreHQ/hyper-blood.
+namespace bl.server
+
+/// `index/count`, in the environment of a child.
+priv const MARK: str = "BLOODLINE_PROCESS"
+/// The exit code of a Blood program after a trap.
+priv const TRAP: u8 = 101
+priv const MOST: u64 = 256
+/// How often the parent looks at its children.
+priv const LOOK_MS: u64 = 20
+/// A child that lived for less than this ended early, so the next start waits.
+priv const EARLY_MS: u64 = 1_000
+priv const PAUSE_MS: u64 = 50
+priv const MAX_PAUSE_MS: u64 = 5_000
+/// How many times in a row a server that never listened may crash.
+priv const TRIES: u64 = 3
+/// How long a child may take to stop. Finishing open requests takes 5 seconds at most.
+priv const STOP_MS: u64 = 10_000
+
+/// Runs this program in `count` processes that all serve `address` and `port`. Call it first in
+/// `main`, and return when it is true:
+///
+///   if bl.server.processes([127, 0, 0, 1], 8080, 4)? { return }
+///
+/// It is false at once in each of those processes, which then go on to serve the same address with
+/// `serve_on` or `serve_live_on`. The parent starts a process again that ended, and stops them all on
+/// SIGINT or SIGTERM. If the server cannot start, the program ends with its exit code.
+///
+/// On macOS one process gets every connection, and the others only take over when it ends.
+pub fn processes(address: [u8; 4], port: u16, count: u64) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
+    if process() is .Some(_) { return false }
+    if count == 0 || count > MOST { fail std.sys.io(.Invalid, "$count processes, instead of 1 to $MOST") }
+    if port == 0 { fail std.sys.io(.Invalid, "multiple processes require a fixed port") }
+    // The children share the port, so they would not notice another program on it.
+    std.sys.Net.close(http.listen_on(pack(address), port)?)?
+    let code = watch(this_program()?, address, port, count)?
+    if code != 0 { std.sys.Process.exit(code) }
+    true
+}
+
+/// Which of the processes this one is, from 0. It is 0 without `processes` too, so work that must
+/// not run several times belongs to 0. A process that is started again keeps its number.
+pub fn process_index() -> u64 needs { std.sys.Env } {
+    match process() { .Some(p) => p.index, .None => 0 }
+}
+
+@derive(Copy, Eq)
+priv struct Place { index: u64, count: u64 }
+
+/// `None` in a program that `processes` did not start.
+priv fn process() -> Option<Place> needs { std.sys.Env } {
+    let mark = std.sys.Env.var(MARK) ?? return .None
+    // Programs that a child starts get the mark too, but not the name.
+    let name = std.sys.Env.arg0_bytes() ?? return .None
+    if !std.text.from_utf8_lossy(name.view_of()).contains("/./") { return .None }
+    let parts = mark.split("/")
+    if parts.len() != 2 { return .None }
+    let index = std.num.parse_u64(parts[0]) ?? return .None
+    let count = std.num.parse_u64(parts[1]) ?? return .None
+    if index < count { .Some(Place { index, count }) } else { .None }
+}
+
+/// The same file under a name that only `processes` gives it: `/app/./hello`.
+priv fn child_name(program: str) -> str {
+    let at = program.rfind("/") ?? return "./$program"
+    "${program[0..at]}/./${program[at + 1..]}"
+}
+
+/// What a child runs.
+priv struct Program { path: str, args: Vec<str>, env: Vec<str> }
+
+priv fn this_program() -> Program needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let env: Vec<str> = []
+    for (name, value) in std.sys.Env.vars() {
+        if name != MARK { env.push("$name=$value") }
+    }
+    Program { path: std.sys.Process.self_path()?, args: std.os.args(), env }
+}
+
+priv fn start(program: Program, index: u64, count: u64) -> std.sys.IoChild needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    // A deploy may have removed the file. Linux still has the one that runs.
+    let there = std.sys.Fs.exists(program.path) ?? false
+    let command = std.sys.command(child_name(if there { program.path } else { "/proc/self/exe" }))
+    command.args = program.args.clone()
+    let env = program.env.clone()
+    env.push("$MARK=$index/$count")
+    command.env = .Some(env)
+    // Its own group, so that Ctrl-C reaches only the parent, which then stops the children.
+    std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Inherit, stderr: .Inherit, own_group: true, reset_sigpipe: true })?
+}
+
+/// One of the `count` places. The process in it changes.
+priv struct Slot {
+    child: Option<std.sys.IoChild>
+    /// When the child started, or when the next one may.
+    since: u64
+    /// How many children in a row ended early.
+    early: u64
+}
+
+@derive(Copy, Eq, Show)
+priv enum Next {
+    /// Start it again after so many milliseconds.
+    Again(u64)
+    /// Stop all, and end the program with this code.
+    End(u8)
+}
+
+/// `up` says whether the server ever listened. One that never did fails for a reason that a restart
+/// rarely changes, such as a missing setting. `early` counts this child too.
+priv fn next(exit: std.sys.Exit, up: bool, early: u64) -> Next {
+    if !up {
+        match exit {
+            .Code { code } if code != TRAP => return .End(code)
+            .Code { code } if early >= TRIES => return .End(code)
+            .Signal { number } if early >= TRIES => return .End(128 + number % 128)
+            _ => {}
+        }
+    }
+    if early == 0 { return .Again(0) }
+    .Again(std.num.min<u64>(PAUSE_MS << std.num.min<u64>(early - 1, 10), MAX_PAUSE_MS))
+}
+
+priv fn reason(exit: std.sys.Exit) -> str {
+    match exit {
+        .Code { code } if code == TRAP => "a trap"
+        .Code { code } => "exit code $code"
+        .Signal { number } if number == 9 => "signal 9, which the system also sends when memory runs out"
+        .Signal { number } => "signal $number"
+        .Unknown => "an unknown reason"
+    }
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+/// The parent: keeps `count` children running until a signal, and returns the exit code.
+priv fn watch(program: Program, address: [u8; 4], port: u16, count: u64) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
+    let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
+    defer { std.sys.SignalWatcher.close(move signals) ?? () }
+    let slots: Vec<Slot> = Vec.new_linear()
+    for _ in 0..count { slots.push_linear(Slot { child: .None, since: 0, early: 0 }) }
+    let up = false
+    let code: u8 = 0
+    // When the children were told to stop.
+    let stopping: Option<u64> = .None
+    loop {
+        let signal = (std.sys.Signals.wait(signals, .Some(LOOK_MS * 1_000_000)) ?? .None) is .Some(_)
+        for i in 0..count {
+            let exit = ended(mut slots[i]) ?? continue
+            if stopping is .Some(_) { continue }
+            let lived = now_ms().saturating_sub(slots[i].since)
+            slots[i].early = if lived < EARLY_MS { slots[i].early + 1 } else { 0 }
+            match next(exit, up, slots[i].early) {
+                .Again(pause) => {
+                    slots[i].since = now_ms() + pause
+                    std.sys.Stdio.eprintln("process $i ended after $lived ms: ${reason(exit)}. It starts again in $pause ms.")
+                }
+                .End(last) => {
+                    if last != 0 { std.sys.Stdio.eprintln("the server did not start: ${reason(exit)}") }
+                    code = last
+                    stopping = .Some(now_ms())
+                    tell(slots, 15)
+                }
+            }
+        }
+        if signal {
+            // A second signal does not wait for open requests.
+            tell(slots, if stopping is .Some(_) { 9 } else { 15 })
+            stopping = .Some(stopping ?? now_ms())
+        }
+        if stopping is .Some(at) {
+            if idle(slots) { break }
+            if now_ms() > at + STOP_MS { tell(slots, 9) }
+            continue
+        }
+        for i in 0..count {
+            if slots[i].child is .Some(_) || slots[i].since > now_ms() { continue }
+            slots[i].since = now_ms()
+            match (try start(program, i, count)) {
+                .Ok(child) => fill(mut slots[i], move child)
+                .Err(e) => {
+                    std.sys.Stdio.eprintln("process $i could not start: $e")
+                    slots[i].since += MAX_PAUSE_MS
+                }
+            }
+        }
+        if !up { up = listens(address, port) }
+    }
+    for slot in move slots {
+        let Slot { child, .. } = move slot
+        if move child is .Some(c) { std.sys.IoChild.abort(move c) }
+    }
+    code
+}
+
+/// How the child in `slot` ended, once. After that the slot is empty.
+priv fn ended(mut slot: Slot) -> Option<std.sys.Exit> needs { std.sys.Process } {
+    let held: Option<std.sys.IoChild> = std.mem.replace(mut slot.child, .None)
+    let .Some(child) = move held else { return .None }
+    let exit: Option<std.sys.Exit> = std.sys.IoChild.try_wait(mut child) ?? .Some(.Unknown)
+    if exit is .Some(_) { std.sys.IoChild.abort(move child) } else { fill(mut slot, move child) }
+    exit
+}
+
+priv fn fill(mut slot: Slot, move child: std.sys.IoChild) needs { std.sys.Process } {
+    let old: Option<std.sys.IoChild> = std.mem.replace(mut slot.child, .Some(move child))
+    if move old is .Some(o) { std.sys.IoChild.abort(move o) }
+}
+
+priv fn tell(slots: Vec<Slot>, signal: i32) needs { std.sys.Process } {
+    for slot in slots {
+        if slot.child is .Some(c) { std.sys.Process.kill(std.sys.IoChild.pid(c).to_u64(), signal) ?? () }
+    }
+}
+
+priv fn idle(slots: Vec<Slot>) -> bool {
+    for slot in slots { if slot.child is .Some(_) { return false } }
+    true
+}
+
+priv fn listens(a: [u8; 4], port: u16) -> bool needs { std.sys.Net } {
+    // Nobody can connect to "every interface", but this machine is one of them.
+    let host = if a == [0, 0, 0, 0] { "127.0.0.1" } else { "${a[0]}.${a[1]}.${a[2]}.${a[3]}" }
+    let target = std.sys.SocketAddr.parse("$host:$port") ?? return false
+    let conn = std.sys.Net.connect(target, .None) ?? return false
+    std.sys.Net.close_quiet(move conn)
+    true
+}
+
+/// How often a child checks that its parent is there.
+priv const PARENT_MS: u64 = 250
+
+/// Whether this is a child whose parent is gone. The parent never writes to the standard input of
+/// a child, so anything to read there is its end.
+priv fn orphaned(place: Option<Place>) -> bool needs { std.sys.Poll } {
+    if place is .None { return false }
+    let poller = std.sys.Poll.open() ?? return false
+    defer std.sys.Poll.close(mut poller) ?? ()
+    std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable)) ?? return false
+    let events: Vec<std.sys.PollEvent> = []
+    (std.sys.Poll.wait(mut poller, mut events, .Some(0)) ?? 0) > 0
+}
+
+/// How often the server wakes to check. Without a parent it does not have to.
+priv fn tick_ms(place: Option<Place>) -> Option<u64> {
+    if place is .Some(_) { .Some(PARENT_MS) } else { .None }
+}
+
+priv fn ready_line(address: [u8; 4], port: u16, place: Option<Place>) -> str {
+    let which = match place { .Some(p) => " (process ${p.index + 1} of ${p.count})", .None => "" }
+    "listening on http://${address[0]}.${address[1]}.${address[2]}.${address[3]}:${port}$which"
+}

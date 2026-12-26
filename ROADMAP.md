@@ -139,7 +139,7 @@ Because our packages have no special access, anybody can write one that works ju
 
 ## Stage 1: use the whole machine, and survive a crash
 
-- **Several processes.** A parent starts one server per core on the same port, watches them, and starts a dead one again with a growing pause. This gives us all cores and limits a trap to one process. [hyper-blood](https://github.com/tunnckoCoreHQ/hyper-blood/pull/89) measured this approach under load with one trap a second: 95% of requests lost without a parent, 0.07% with a parent and four children.
+- **Multiple processes** (done: `bl.server.processes`). A parent starts one server per core on the same port, watches them, and starts a dead one again with a growing pause. This gives us all cores and limits a trap to one process. [hyper-blood](https://github.com/tunnckoCoreHQ/hyper-blood/pull/89) measured this approach under load with one trap a second: 95% of requests lost without a parent, 0.07% with a parent and four children.
 - **Slow handlers off the network thread**, on a pool of workers. A route says whether it blocks, and quick ones stay where they are.
 - **Refuse early.** When all workers are busy and the queue is full, answer 503 with `Retry-After`, instead of letting everyone wait.
 - **Deadlines.** Each request gets one, and database calls and jobs further down respect it.
@@ -339,7 +339,7 @@ These run from stage 1 on, and grow with it:
 | Issue | Effect | Until it is fixed |
 |---|---|---|
 | [#3807](https://github.com/anomalyco/blood/issues/3807): workers cannot need `sql.Db` | handlers on workers cannot use the database directly | the worker layer holds the pool and provides `sql.Db` for each request, which works today for PostgreSQL |
-| [#960](https://github.com/anomalyco/blood/issues/960): a trap ends the process | one bad request drops the others | several processes, stage 1 |
+| [#960](https://github.com/anomalyco/blood/issues/960): a trap ends the process | one bad request drops the others | multiple processes, stage 1 |
 | [#2941](https://github.com/anomalyco/blood/issues/2941): `WorkerPool` gets slower as it grows, from 107,000 requests a second with 1 worker to 12,000 with 64 | many workers slow down quick requests | few workers per process, and quick routes stay off them |
 | [#2528](https://github.com/anomalyco/blood/issues/2528): PostgreSQL error details can belong to another request | wrong details in logs | never use them to decide on an answer |
 | [#4140](https://github.com/anomalyco/blood/issues/4140): PostgreSQL results are held in memory whole | a big query can exhaust memory | paging, and a row limit in `bl.db` |
@@ -351,7 +351,7 @@ These run from stage 1 on, and grow with it:
 ## First steps
 
 1. Benchmark scripts and a baseline on Linux.
-2. A trial of the parent with several processes, on Linux and macOS. Done: it works, see below.
+2. A trial of the parent with multiple processes, on Linux and macOS. Done: it works, see below.
 3. A trial of a handler on a worker that queries PostgreSQL. Done: it works, see below.
 4. Settings and `.env`. Done.
 5. Reading requests on demand.
@@ -360,10 +360,10 @@ These run from stage 1 on, and grow with it:
 
 Measured on 2026-12-26 with Blood 0.0.23.
 
-**Several processes on one port**
+**Multiple processes on one port**
 
 - On Linux the system spreads new connections over the processes. With a crash about once a second under 2,000 requests a second, every other request was answered.
-- On macOS several processes can share the port, but one of them gets every connection. There they protect against a crash (4 of 10,000 requests lost) and add no speed.
+- On macOS multiple processes can share the port, but one of them gets every connection. There they protect against a crash (4 of 10,000 requests lost) and add no speed.
 - Children stay behind when the parent is killed with `kill -9`, so each has to watch for that and stop.
 - How speed grows with the number of cores is not measured yet. The Linux machine in the trial had two cores, shared with the load test. It needs one with at least 8.
 
@@ -382,3 +382,9 @@ Measured on 2026-12-26 with Blood 0.0.23.
 An app that needs `sql.Db` runs there unchanged: the worker holds the pool and gives each request a database from it. Eight workers were slower than four (39,000), for a reason still to be found. Requests that wait in the queue still need a deadline.
 
 So stage 1 uses both: processes for cores and crashes, workers for handlers that wait.
+
+### For the 0.3 upgrade guide
+
+- Packages moved: `path: "core"` is now `path: "packages/core"`, and the same for `server`.
+- `bl.server` needs `.Env` in its `caps`, because a server process learns from its environment that it is one of several. Code that calls `serve`, `serve_on` or `serve_live_on` with its own `needs` list adds `std.sys.Env`, and a test provides `std.sys.Env.Empty`.
+- `config` has to be installed before `bl.settings`, or `blood pkg add` asks for a grant.

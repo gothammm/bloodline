@@ -103,4 +103,4 @@ It returns when the job is over, with the number of runs:
 - `GaveUp`: it failed more than `max_restarts` times in a row
 - `RunLimit`: it reached `max_runs`
 
-A trap, such as an array index out of bounds, still ends the whole process. Run the app under a service manager, such as launchd or systemd, that starts it again.
+A trap, such as an array index out of bounds, still ends the whole process. Run [multiple processes](processes) for crash isolation, under a service manager such as launchd or systemd.

@@ -126,7 +126,7 @@ priv fn fetch(port: u16, path: str) -> str needs { std.sys.Net, std.tasks.Tasks 
 
 test "serve answers over TCP and finishes the request in flight when told to stop" {
     provide {
-        std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Test, std.tasks.PoolTasks,
+        std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Test, std.sys.Env.Empty, std.tasks.PoolTasks,
         std.sys.MemFs, bl.Log.File, StoppingWeb
     } {
         let port = free_port()?
@@ -147,7 +147,7 @@ test "serve answers over TCP and finishes the request in flight when told to sto
 }
 
 test "serve fails when the port is taken, and stops watching signals" {
-    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Test, bl.Log.Off, EchoWeb } {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Test, std.sys.Env.Empty, bl.Log.Off, EchoWeb } {
         let listener = http.listen(0)?
         defer { std.sys.Net.close(move listener) ?? () }
         let port = std.sys.Net.local_port(listener)?

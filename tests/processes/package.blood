@@ -1,0 +1,11 @@
+/// A server that crashes when asked to. `scripts/processes.sh` checks from outside that it recovers.
+Package {
+    name: "crashy"
+    version: "0.2.0"
+    entry: "crashy.main"
+    deps: [
+        Dep { name: "bl", source: .Path { path: "../../packages/core" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.server", source: .Path { path: "../../packages/server" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

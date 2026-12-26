@@ -1,0 +1,38 @@
+/// crashy <port> <processes> plain|live|broken
+namespace crashy
+
+pub layer App: bl.Web needs { std.sys.Process, std.sys.Env } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        match req.path {
+            "/trap" => {
+                let none: Vec<u8> = []
+                bl.Resp.text(200, "${none[req.path.len()]}")
+            }
+            "/slow" => {
+                let _ = try std.sys.Process.run_status(nap())
+                bl.Resp.text(200, "slept")
+            }
+            _ => bl.Resp.text(200, "${std.sys.Process.pid()} ${bl.server.process_index()}")
+        }
+    }
+}
+
+priv fn nap() -> std.sys.Command {
+    let command = std.sys.command("/bin/sleep")
+    command.args = ["1"]
+    command
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict } {
+    let args = std.os.args()
+    let port = (std.num.parse_u64(args[0]) ?? 0).to_u16()
+    let here: [u8; 4] = [127, 0, 0, 1]
+    if bl.server.processes(here, port, std.num.parse_u64(args[1]) ?? 0)? { return }
+    match args[2] {
+        "plain" => provide { bl.Log.Off, App } { bl.server.serve(port)? }
+        "live" => provide { bl.Log.Off, http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 1 }), bl.server.Sender, App } {
+            bl.server.serve_live_on(here, port, bl.server.Limits {})?
+        }
+        _ => fail std.sys.io(.Invalid, "broken on purpose")
+    }
+}

@@ -22,20 +22,25 @@ pub layer Adapter: http.App needs { bl.Web, bl.Log } {
 }
 
 /// Listens on `127.0.0.1:port` until SIGINT or SIGTERM, then finishes requests in flight.
-pub fn serve(port: u16) needs { bl.Web, bl.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, http.RouteConflict } {
+pub fn serve(port: u16) needs { bl.Web, bl.Log, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, http.RouteConflict } {
     serve_on([127, 0, 0, 1], port)?
 }
 
 /// Like `serve`, on an IPv4 address you choose. `[0, 0, 0, 0]` listens on every interface.
-pub fn serve_on(address: [u8; 4], port: u16) needs { bl.Web, bl.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, http.RouteConflict } {
+pub fn serve_on(address: [u8; 4], port: u16) needs { bl.Web, bl.Log, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, http.RouteConflict } {
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { std.sys.SignalWatcher.close(move signals) ?? () }
-    let listener = http.listen_on(pack(address), port)?
+    let place = process()
+    let listener = if place is .Some(_) { http.listen_reuseport_on(pack(address), port)? } else { http.listen_on(pack(address), port)? }
     defer { std.sys.Net.close(move listener) ?? () }
-    bl.Log.line("listening on http://${address[0]}.${address[1]}.${address[2]}.${address[3]}:${port}")
+    bl.Log.line(ready_line(address, port, place))
     provide { Adapter } {
-        http.serve_on_signals(listener, signals, http.ServeOptions {}) { _ => http.TickAction.Continue }?
+        http.serve_on_signals(listener, signals, http.ServeOptions { tick_ms: tick_ms(place) }) { _ => tick(place) }?
     }
+}
+
+priv fn tick(place: Option<Place>) -> http.TickAction needs { std.sys.Poll } {
+    if orphaned(place) { http.TickAction.Stop } else { http.TickAction.Continue }
 }
 
 priv fn pack(a: [u8; 4]) -> u32 {

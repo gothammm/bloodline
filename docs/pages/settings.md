@@ -1,41 +1,41 @@
 title: Settings
-lead: Read the environment and `.env` files into a struct, once, at startup.
+lead: Typed configuration from environment variables and `.env` files, validated at startup.
 
-Settings are a package of their own, `bl.settings`.
+> **Unreleased.** `bl.settings` ships in the version after 0.2.0.
 
-> `bl.settings` is not in version 0.2.0. It comes with the next release.
+## Define a schema
 
-## Describe them
-
-Derive `config.Config` for a struct with one field for each setting. Fields can be `str`, `bool`, `u16`, `u64`, `i64` or `std.Redacted<str>`:
+Derive `config.Config` on a struct. Supported field types are `str`, `bool`, `u16`, `u64`, `i64` and `std.Redacted<str>`. A field without a default is required.
 
 ```blood settings
 ```
 
-`load` runs once. After that the settings are ordinary values that you pass on.
+`load` reads all sources once and returns the struct. There is no global configuration state: pass the values to the layers that need them.
 
-## Where a value comes from
+## Precedence
 
-The first of these that has the setting wins:
+Highest first:
 
-| | Meant for |
+| Source | Typical use |
 |---|---|
-| the environment | servers, and a single run: `PORT=9000 blood run` |
-| `.env.local` | your own machine |
-| `.env` | everybody who works on the app |
-| the field's default | settings that rarely change |
+| Process environment | Deployment configuration, one-off overrides: `PORT=9000 blood run` |
+| `.env.local` | Machine-specific overrides, not committed |
+| `.env` | Development defaults, not committed |
+| Field default | Values that rarely change |
 
-Neither file has to exist. They are read from the folder the app runs in, or from the one you name: `load<Settings>("conf")`.
+Both files are optional and resolved relative to the working directory. Pass a directory to override it: `load<Settings>("conf")`.
+
+The parser supports comments, quoted values and the `export` prefix:
 
 ```text .env
-# a comment
+# local database
 DATABASE_URL=app.db
-GOOGLE_CLIENT_SECRET="quotes are optional"
+export GOOGLE_CLIENT_SECRET="..."
 ```
 
-## When something is wrong
+## Validation
 
-`load` lists every missing or wrong setting, and the app stops:
+`load` collects every missing and malformed setting, writes the report to standard error and fails with `config.Error`. Propagated from `main`, that terminates the process with exit status 1:
 
 ```text
 configuration error (3 issues):
@@ -45,32 +45,34 @@ configuration error (3 issues):
 blood failure: config.Error
 ```
 
-The list never contains a value, because it could be a secret.
+Values are redacted for all settings, not only for `std.Redacted` fields.
 
 ## Secrets
 
-- Use `std.Redacted<str>` for them. In a log line it prints as hidden, and `expose()` returns the value.
-- Keep `.env` and `.env.local` out of git, and commit a `.env.example` with the names and no values:
+- Declare credentials as `std.Redacted<str>`. Its `Show` implementation omits the value; `expose()` returns it.
+- Exclude the files from version control and commit a `.env.example` that lists the keys:
 
 ```text .gitignore
 .env
 .env.local
 ```
 
-[Static files](files) never sends a file whose name starts with a dot.
+[`serve_file`](files) never serves dotfiles.
 
 ## Install
 
-Add both packages to `deps` in `package.blood`, with `bl.settings` next to `bl`. `config` is Blood's own package, and supplies the annotations:
+`bl.settings` depends on Blood's `config` package, which also provides the derive. Declare both in `package.blood`:
 
 ```text
-Dep { name: "bl.settings", source: ..., caps: [.Env, .Fs, .Stdio] }
 Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
+Dep { name: "bl.settings", source: ..., caps: [.Env, .Fs, .Stdio] }
 ```
 
-## Test
+With `blood pkg add`, install `config` first. Otherwise the resolver requires an explicit `Grant` for the transitive dependency.
 
-Give the test its own files and environment:
+## Testing
+
+Provide an in-memory filesystem and environment:
 
 ```blood settings-test
 ```

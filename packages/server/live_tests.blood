@@ -34,7 +34,7 @@ priv fn listen(port: u16) -> str needs { std.sys.Net, std.tasks.Tasks } fails { 
 
 test "a live response stays open for events, and ends with the server" {
     provide {
-        std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Test, std.tasks.PoolTasks, std.sys.Random.Fixed, bl.Log.Off
+        std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Test, std.sys.Env.Empty, std.tasks.PoolTasks, std.sys.Random.Fixed, bl.Log.Off
     } {
         provide { http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 2 }), Sender, RoomWeb } {
             let port = free_port()?

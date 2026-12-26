@@ -6,7 +6,7 @@ Package {
     entry: "hello.main"
     deps: [
         Dep { name: "bl", source: .Path { path: "../../packages/core" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
-        Dep { name: "bl.server", source: .Path { path: "../../packages/server" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.server", source: .Path { path: "../../packages/server" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.settings", source: .Path { path: "../../packages/settings" }, caps: [.Env, .Fs, .Stdio] }
         Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
     ]

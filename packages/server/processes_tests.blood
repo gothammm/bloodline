@@ -1,0 +1,134 @@
+namespace bl.server
+
+/// A child that is a shell script instead of this program.
+priv fn script(text: str) -> Program { Program { path: "/bin/sh", args: ["-c", text.clone()], env: ["PATH=/usr/bin:/bin"] } }
+
+/// The environment of a program called `name`.
+priv layer Called(name: str, mark: str): std.sys.Env {
+    fn var(key: str) -> Option<str> { if key == MARK { .Some(mark.clone()) } else { .None } }
+    fn var_bytes(_key: str) -> Option<std.bytes.Bytes> { .None }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
+    fn arg(_i: u64) -> Option<str> { .None }
+    fn arg0_bytes() -> Option<std.bytes.Bytes> { .Some(std.bytes.Bytes.from_vec(std.bytes.of_str(name))) }
+    fn arg_bytes(_i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str fails { std.sys.IoError } { "" }
+}
+
+test "a child knows its place, and the programs it starts do not" {
+    provide { Called(child_name("/app/hello"), "2/4") } {
+        assert process_index() == 2
+        assert ready_line([127, 0, 0, 1], 80, process()) == "listening on http://127.0.0.1:80 (process 3 of 4)"
+    }
+    provide { Called("/app/other", "2/4") } { assert process() is .None }
+    provide { std.sys.Env.Empty } { assert process_index() == 0 }
+    for wrong in ["", "2", "4/4", "x/4", "1/x", "1/2/3"] {
+        provide { Called("/app/./hello", wrong) } { assert process() is .None }
+    }
+}
+
+test "a program without a folder gets a child name too" {
+    assert child_name("hello") == "./hello"
+    assert child_name("/app/hello") == "/app/./hello"
+}
+
+test "a server that never listened ends the program, and one that did starts again" {
+    let failed = std.sys.Exit.Code { code: 1 }
+    let trap = std.sys.Exit.Code { code: TRAP }
+    let killed = std.sys.Exit.Signal { number: 11 }
+    assert next(failed, false, 1) == .End(1)
+    assert next(std.sys.Exit.Code { code: 0 }, false, 1) == .End(0)
+    assert next(trap, false, 2) == .Again(100)
+    assert next(trap, false, 3) == .End(101)
+    assert next(killed, false, 3) == .End(139)
+    assert next(failed, true, 0) == .Again(0)
+    assert next(trap, true, 1) == .Again(50)
+    assert next(killed, true, 4) == .Again(400)
+    assert next(trap, true, 1000) == .Again(5000)
+}
+
+/// Runs `text` in `count` children until the parent ends. `$log` is a file in a folder of its own.
+priv fn run(text: str, count: u64, port: u16) -> Ran needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Signals } fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Stdio.Capture } {
+        let dir = std.test.TempDir.with_prefix("bl")?
+        defer dir.close_quiet()
+        let log = dir.join("log")?
+        let code = watch(script("log=$log; $text"), [127, 0, 0, 1], port, count)?
+        Ran { code, log: std.sys.Fs.read_text(log) ?? "", said: std.sys.Stdio.Capture.stderr_text()? }
+    }
+}
+
+priv struct Ran { code: u8, log: str, said: str }
+
+test "a child that crashes is started again with the same number" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Signals.Live, std.sys.Stdio.Null } {
+        let ran = run("echo $$BLOODLINE_PROCESS >> $$log; [ $$(wc -l < $$log) -ge 2 ] || exit 101", 1, free_port()?)?
+        assert ran.code == 0
+        assert ran.log == "0/1\n0/1\n"
+        assert ran.said.contains("process 0 ended after ")
+        assert ran.said.contains(": a trap. It starts again in 50 ms.")
+    }
+}
+
+test "a server that cannot start ends the program with its exit code, and stops the others" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Signals.Live, std.sys.Stdio.Null } {
+        let ran = run("case $$BLOODLINE_PROCESS in 0/*) sleep 0.2; exit 3;; esac; exec sleep 60", 3, free_port()?)?
+        assert ran.code == 3
+        assert ran.said == "the server did not start: exit code 3\n"
+    }
+}
+
+test "a server that crashes three times before it listens is given up" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Signals.Live, std.sys.Stdio.Null } {
+        let ran = run("echo x >> $$log; kill -SEGV $$$$", 1, free_port()?)?
+        assert ran.code == 139
+        assert ran.log == "x\nx\nx\n"
+        assert ran.said.contains("the server did not start: signal 11")
+    }
+}
+
+test "a server that listened is started again after any end, until the parent is told to stop" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Signals.Live, std.sys.Stdio.Null } {
+        // The test listens for the children.
+        let listener = http.listen(0)?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let ran = run("echo x >> $$log; sleep 0.2; [ $$(wc -l < $$log) -ge 3 ] && kill -TERM $$PPID && exec sleep 60; exit 1", 1, std.sys.Net.local_port(listener)?)?
+        assert ran.code == 0
+        assert ran.log == "x\nx\nx\n"
+    }
+}
+
+test "a second signal does not wait for a child that will not stop" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Signals.Live, std.sys.Stdio.Null } {
+        let before = now_ms()
+        let ran = run("trap '' TERM; kill -TERM $$PPID; sleep 0.3; kill -TERM $$PPID; while :; do sleep 0.1; done", 1, free_port()?)?
+        assert ran.code == 0
+        assert now_ms() - before < 5_000
+    }
+}
+
+test "processes refuses what no child could serve" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Signals.Live, std.sys.Stdio.Null } {
+        let here: [u8; 4] = [127, 0, 0, 1]
+        let port = free_port()?
+        let refused = [try processes(here, port, 0), try processes(here, port, MOST + 1), try processes(here, 0, 2)]
+        for r in refused { assert r is .Err(_) }
+        let listener = http.listen(port)?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let taken: Option<bool> = try processes(here, port, 2)
+        assert taken.is_none()
+    }
+}
+
+test "in a child, processes returns at once" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Signals.Live, std.sys.Stdio.Null } {
+        provide { Called("/app/./hello", "0/2") } { assert !processes([127, 0, 0, 1], 0, 2)? }
+    }
+}
+
+test "a server without a parent has nothing to watch" {
+    provide { std.sys.Poll.Live } {
+        assert !orphaned(.None)
+        assert tick_ms(.None) is .None
+        assert tick_ms(.Some(Place { index: 0, count: 1 })) == .Some(PARENT_MS)
+    }
+}

@@ -55,15 +55,20 @@ priv layer LiveAdapter(limits: Limits): http.Exchange needs { bl.Web, bl.Log, ht
     }
 }
 
+priv layer ParentTicker(place: Option<Place>): http.Ticker needs { std.sys.Poll } {
+    fn on_tick(_now_ms: u64) -> http.TickAction { tick(place) }
+}
+
 /// Listens until SIGINT or SIGTERM, on an IPv4 address you choose, and holds live responses open.
-pub fn serve_live_on(address: [u8; 4], port: u16, limits: Limits) needs { bl.Web, bl.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, http.SseHub } fails { std.sys.IoError, http.RouteConflict } {
+pub fn serve_live_on(address: [u8; 4], port: u16, limits: Limits) needs { bl.Web, bl.Log, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, http.SseHub } fails { std.sys.IoError, http.RouteConflict } {
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { std.sys.SignalWatcher.close(move signals) ?? () }
-    let config = http.ServerConfig { addr: pack(address), port, max_conns: limits.connections, drain_ms: 1000, config: http.Config { max_body: limits.body, read_progress_ms: limits.progress_ms } }
+    let place = process()
+    let config = http.ServerConfig { addr: pack(address), port, reuseport: place is .Some(_), tick_ms: tick_ms(place), max_conns: limits.connections, drain_ms: 1000, config: http.Config { max_body: limits.body, read_progress_ms: limits.progress_ms } }
     let (server, handle) = http.BoundServer.bind(config)?
     defer handle.release()
-    bl.Log.line("listening on http://${address[0]}.${address[1]}.${address[2]}.${address[3]}:${handle.port()}")
-    provide { http.WorkerLane.None, http.PipeLane.None, http.Ticker.None, LiveAdapter(limits) } {
+    bl.Log.line(ready_line(address, handle.port(), place))
+    provide { http.WorkerLane.None, http.PipeLane.None, ParentTicker(place), LiveAdapter(limits) } {
         server.run_on_signals(signals)?
     }
 }
