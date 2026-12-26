@@ -144,7 +144,8 @@ Because our packages have no special access, anybody can write one that works ju
 - **Refuse early.** When all workers are busy and the queue is full, answer 503 with `Retry-After`, instead of letting everyone wait.
 - **Deadlines.** Each request gets one, and database calls and jobs further down respect it.
 - **A clean stop.** SIGTERM turns `/readyz` to 503, finishes open requests, then closes the pools.
-- **A cheaper request.** Read headers and queries on demand, stop copying the request in every layer and the body on the way out, and compile routes into a tree.
+- **A cheaper request** (done). Headers are kept as sent and read on demand, response bodies are moved instead of copied, and routes are a tree. The largest cost was one nobody had noticed: the examples built the router again on every request. As a `const`, it is built when compiling. The tasks app answers 16 to 31% more `GET /healthz` and 13 to 18% more `GET /tasks` requests than before.
+  - Each layer that changes the request still copies it, which takes about 26 ns for a browser's headers, plus the time to copy the body. Moving it instead needs closures with `move` parameters that also capture, and borrowing the text needs view fields in a struct that closures can pass on. Blood 0.0.23 refuses both.
 - **Settings from the environment and a `.env` file** (done: `bl.settings`). It is a package of its own, so that only apps that use it have to allow access to their environment. An app describes its settings once, as a struct:
 
   ```text
@@ -163,7 +164,7 @@ Because our packages have no special access, anybody can write one that works ju
   - Secrets are `Redacted`, so a log line cannot show one by accident.
   - Bloodline's own parts read the usual names, such as `DATABASE_URL`, `GOOGLE_CLIENT_ID` and `GITHUB_CLIENT_ID`.
   - New projects get a `.env.example` to commit, and a `.gitignore` that keeps `.env` out of git. The static file server already refuses to send it.
-- **Benchmarks in CI.** A change that makes the framework more than 5% slower fails. Runners are noisy, so both versions run side by side on the same one.
+- **Benchmarks in CI** (done: `scripts/speed.py`). A change fails if a benchmark allocates more often or takes over 10% longer than in the version before. Both versions run in turns on the same runner.
 
 **Done when**, on Linux:
 - eight cores serve at least 5 times what one does
@@ -387,4 +388,6 @@ So stage 1 uses both: processes for cores and crashes, workers for handlers that
 
 - Packages moved: `path: "core"` is now `path: "packages/core"`, and the same for `server`.
 - `bl.server` needs `.Env` in its `caps`, because a server process learns from its environment that it is one of several. Code that calls `serve`, `serve_on` or `serve_live_on` with its own `needs` list adds `std.sys.Env`, and a test provides `std.sys.Env.Empty`.
+- `Req.headers` is gone. Read headers with `req.header(name)`, and add them with `with_header`. `req.raw_headers` has the text as sent.
+- A `Router` should be a `const`, not a function that builds it on every request.
 - `config` has to be installed before `bl.settings`, or `blood pkg add` asks for a grant.

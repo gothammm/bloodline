@@ -14,6 +14,8 @@ Add each route with its method, its path and the enum variant it resolves to:
 
 The router has a function for the common methods: `get`, `post`, `put`, `patch` and `delete`. Use `add` for any other method.
 
+> Declare the router as a `const`, as shown above. It is then built once, at compile time. A function that returns a router builds it again for every request.
+
 ## Resolving a Request
 
 `resolve` returns the matching route and a copy of the request that contains the path parameters:

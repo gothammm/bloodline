@@ -146,3 +146,68 @@ priv fn finds(router: Router<TestRoute>, path: str, want: TestRoute) -> bool {
         .Err(_) => false
     }
 }
+
+/// The rules of `Router`, written as one pass over all routes. The tree has to agree with it.
+priv fn by_the_rules(routes: Vec<(str, str)>, method: str, path: str) -> Option<u64> {
+    let path = path.split("/")
+    let best: Option<u64> = .None
+    for i in 0..routes.len() {
+        let pattern = routes[i].1.split("/")
+        if routes[i].0 != method || pattern.len() != path.len() { continue }
+        let fits = true
+        for k in 0..path.len() {
+            fits = fits && if is_param(pattern[k]) { path[k] != "" } else { path[k] == pattern[k] || percent_decoded(path[k]) == pattern[k] }
+        }
+        if fits {
+            if best is .Some(current) {
+                if !literal_first(pattern, routes[current].1.split("/")) { continue }
+            }
+            best = .Some(i)
+        }
+    }
+    best
+}
+
+priv fn is_param(segment: str) -> bool { segment.starts_with("{") }
+
+priv fn literal_first(a: Vec<str>, b: Vec<str>) -> bool {
+    for i in 0..a.len() {
+        if is_param(a[i]) != is_param(b[i]) { return is_param(b[i]) }
+    }
+    false
+}
+
+test "the tree finds the same route as reading the rules one by one" {
+    let found: std.cell.Cell<u64> = std.cell.Cell.new(0)
+    verify.property(seed: 77, trials: 3000) { mut t =>
+        let methods: Vec<str> = ["GET", "POST"]
+        let parts: Vec<str> = ["a", "b", "", "{x}", "{y}"]
+        let spoken: Vec<str> = ["a", "b", "", "%61", "c%2Fd"]
+        let routes: Vec<(str, str)> = []
+        let router = Router.new<u64>()
+        for i in 0..t.pick(12) {
+            let method = methods[t.pick(2)].clone()
+            let pattern: str = ""
+            for _ in 0..t.pick(4) { pattern.push("/${parts[t.pick(5)]}") }
+            router = router.add(method, pattern, i)
+            routes.push((method, pattern))
+        }
+        let path: str = ""
+        for _ in 0..t.pick(4) { path.push("/${spoken[t.pick(5)]}") }
+        let want = by_the_rules(routes, "GET", path)
+        if want.is_some() { found.set(found.get() + 1) }
+        match (try router.resolve(Req.get(path))) {
+            .Ok(hit) => want == .Some(hit.0)
+            .Err(_) => want.is_none()
+        }
+    }
+    // Both could agree by finding nothing at all.
+    assert found.get() > 300
+}
+
+const COMPILED: Router<TestRoute> = test_router()
+
+test "a router can be a constant" {
+    assert COMPILED.resolve(Req.get("/tasks/7"))?.0 == .Show
+    assert COMPILED.resolve(Req.get("/tasks/latest"))?.0 == .Latest
+}

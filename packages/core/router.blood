@@ -3,11 +3,13 @@
 ///
 ///   enum Route { List, Show }
 ///
-///   let router = bl.Router.new<Route>()
+///   const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
 ///       .get("/tasks", Route.List)
 ///       .get("/tasks/{id}", Route.Show)
 ///
-///   let (route, req) = router.resolve(req)?
+///   let (route, req) = ROUTES.resolve(req)?
+///
+/// As a `const`, the table is built when compiling. A function would build it again on every request.
 ///
 /// Rules:
 ///   - reading left to right, a literal segment beats a `{param}` at the same position
@@ -29,16 +31,32 @@ priv struct RouteEntry<E> {
     handler: E
 }
 
+/// One position in the tree of paths. Nodes refer to each other by their index in `Router.nodes`.
+priv struct Node {
+    literals: Vec<(str, u64)> = []
+    param: Option<u64> = .None
+    /// The routes that end here, in the order they were added.
+    entries: Vec<u64> = []
+}
+
 pub struct Router<E> {
     priv entries: Vec<RouteEntry<E>>
+    /// The first node is the root.
+    priv nodes: Vec<Node>
 }
 
 pub fn Router.new<E>() -> Router<E> {
-    Router { entries: [] }
+    Router { entries: [], nodes: [Node {}] }
 }
 
 pub fn Router.add<E>(move router: Router<E>, method: str, pattern: str, move handler: E) -> Router<E> {
-    router.entries.push(RouteEntry { method: method.clone(), segments: parse_pattern(pattern), handler })
+    let segments = parse_pattern(pattern)
+    let at: u64 = 0
+    for segment in segments {
+        at = child(mut router.nodes, at, segment)
+    }
+    router.nodes[at].entries.push(router.entries.len())
+    router.entries.push(RouteEntry { method: method.clone(), segments, handler })
     router
 }
 
@@ -64,36 +82,72 @@ pub fn Router.delete<E>(move router: Router<E>, pattern: str, move handler: E) -
 
 /// Finds the route for a request, and returns it with the path parameters filled in.
 pub fn Router.resolve<E: std.Clone>(router: Router<E>, req: Req) -> (E, Req) fails { Fail } {
-    let path = req.path.split("/")
-    let best = best_match(router, req.method, path)
+    let best = walk(router, 0, req.path, 0, req.method)
     if best.is_none() && req.method == "HEAD" {
-        best = best_match(router, "GET", path)
+        best = walk(router, 0, req.path, 0, "GET")
     }
     let .Some(index) = best else {
-        let allow = allowed_methods(router, path)
+        let allow = allowed_methods(router, req.path.split("/"))
         if allow == "" {
             fail .NotFound
         }
         fail .MethodNotAllowed(allow)
     }
-    let params = capture(router.entries[index].segments, path)
+    let params = capture(router.entries[index].segments, req.path)
     (router.entries[index].handler.clone(), Req { params, ..req.clone() })
 }
 
-priv fn best_match<E>(router: Router<E>, method: str, path: Vec<str>) -> Option<u64> {
-    let best: Option<u64> = .None
-    for i in 0..router.entries.len() {
-        if router.entries[i].method != method || !fits(router.entries[i].segments, path) {
-            continue
+/// The node below `at` for this segment, which is added if it is missing.
+priv fn child(mut nodes: Vec<Node>, at: u64, segment: Segment) -> u64 {
+    let fresh = nodes.len()
+    match segment {
+        .Literal(text) => {
+            for pair in nodes[at].literals {
+                if pair.0 == text { return pair.1 }
+            }
+            nodes[at].literals.push((text.clone(), fresh))
         }
-        if best is .Some(current) {
-            if !more_specific(router.entries[i].segments, router.entries[current].segments) {
-                continue
+        .Param(_) => {
+            if nodes[at].param is .Some(existing) { return existing }
+            nodes[at].param = .Some(fresh)
+        }
+    }
+    nodes.push(Node {})
+    fresh
+}
+
+/// The route for the rest of the path, which starts at byte `from`. Literals are tried first, and a
+/// branch that leads nowhere is given up for the next one. Every node is visited at most once per
+/// spelling of its segment, so no path can make this slow.
+priv fn walk<E>(router: Router<E>, at: u64, path: str, from: u64, method: str) -> Option<u64> {
+    let end = std.text.find_byte_in(path, from, path.len(), '/')
+    let segment = path[from..end]
+    for pair in router.nodes[at].literals {
+        if pair.0 == segment {
+            if follow(router, pair.1, path, end, method) is .Some(hit) { return .Some(hit) }
+            break
+        }
+    }
+    if std.text.find_byte_in(segment, 0, segment.len(), '%') < segment.len() {
+        let decoded = percent_decoded(segment)
+        for pair in router.nodes[at].literals {
+            if pair.0 == decoded {
+                if follow(router, pair.1, path, end, method) is .Some(hit) { return .Some(hit) }
+                break
             }
         }
-        best = .Some(i)
     }
-    best
+    let .Some(next) = router.nodes[at].param else { return .None }
+    if segment == "" { .None } else { follow(router, next, path, end, method) }
+}
+
+/// Goes on from a node whose segment ended at byte `end`.
+priv fn follow<E>(router: Router<E>, at: u64, path: str, end: u64, method: str) -> Option<u64> {
+    if end < path.len() { return walk(router, at, path, end + 1, method) }
+    for index in router.nodes[at].entries {
+        if router.entries[index].method == method { return .Some(index) }
+    }
+    .None
 }
 
 /// The methods that would match this path, such as `GET, DELETE`. Empty when the path is unknown.
@@ -138,25 +192,16 @@ priv fn fits(segments: Vec<Segment>, path: Vec<str>) -> bool {
     true
 }
 
-/// Whether `a` has a literal at the first position where the two differ in kind.
-priv fn more_specific(a: Vec<Segment>, b: Vec<Segment>) -> bool {
-    for i in 0..a.len() {
-        let a_literal = a[i] is .Literal(_)
-        let b_literal = b[i] is .Literal(_)
-        if a_literal != b_literal {
-            return a_literal
-        }
-    }
-    false
-}
-
 /// Decoding happens after splitting, so an escaped slash stays inside its parameter.
-priv fn capture(segments: Vec<Segment>, path: Vec<str>) -> Vec<(str, str)> {
+priv fn capture(segments: Vec<Segment>, path: str) -> Vec<(str, str)> {
     let params: Vec<(str, str)> = []
-    for i in 0..segments.len() {
-        if segments[i] is .Param(name) {
-            params.push((name.clone(), percent_decoded(path[i])))
+    let from: u64 = 0
+    for segment in segments {
+        let end = std.text.find_byte_in(path, from, path.len(), '/')
+        if segment is .Param(name) {
+            params.push((name.clone(), percent_decoded(path[from..end])))
         }
+        from = std.num.min(end + 1, path.len())
     }
     params
 }

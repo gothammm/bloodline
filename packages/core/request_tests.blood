@@ -63,3 +63,32 @@ test "a JSON body that does not fit is a 400" {
         assert result is .Err(Fail.BadRequest)
     }
 }
+
+test "headers are found in the text as it was sent" {
+    let req = Req { raw_headers: "Host: a.example\r\nX-Empty:\r\nAccept:text/plain\r\naccept: text/html\r\nX-Accept-Extra: no\r\nLast:  spaced \r\n" }
+    assert req.header("host") == .Some("a.example")
+    assert req.header("ACCEPT") == .Some("text/plain")
+    assert req.header("x-empty") == .Some("")
+    assert req.header("last") == .Some("spaced")
+    assert req.header("extra").is_none()
+    assert req.header("hos").is_none()
+    assert req.header("").is_none()
+    assert Req { raw_headers: "x: no line break" }.header("x") == .Some("no line break")
+    assert Req.get("/").header("host").is_none()
+}
+
+test "an added header cannot turn into two" {
+    let req = Req.get("/").with_header("x-a", "1\r\nx-admin: yes").with_header("x-b", "2")
+    assert req.header("x-admin").is_none()
+    assert req.header("x-a") == .Some("1  x-admin: yes")
+    assert req.header("x-b") == .Some("2")
+}
+
+test "a query name is compared after decoding" {
+    let req = Req.get("/?a%20b=1&c+d=2&flag&e=f=g")
+    assert req.query("a b") == .Some("1")
+    assert req.query("a%20b").is_none()
+    assert req.query("c d") == .Some("2")
+    assert req.query("flag") == .Some("")
+    assert req.query("e") == .Some("f=g")
+}

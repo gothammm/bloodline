@@ -70,3 +70,88 @@ pub fn bench_etag_4k(mut b: std.perf.Bencher) -> u64 {
     }
     total.black_box()
 }
+
+/// What a browser sends: most of these values are too long to be stored inside a `str`.
+priv fn browser_request(target: str) -> bl.Req {
+    bl.Req.get(target)
+        .with_header("host", "tasks.example.com")
+        .with_header("user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36")
+        .with_header("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
+        .with_header("accept-language", "en-US,en;q=0.9,de;q=0.8")
+        .with_header("accept-encoding", "gzip, deflate, br, zstd")
+        .with_header("referer", "https://tasks.example.com/tasks?page=2&sort=created")
+        .with_header("cookie", "theme=dark; __Host-bl_session=0123456789abcdef0123456789abcdef")
+        .with_header("sec-ch-ua", "\"Chromium\";v=\"143\", \"Google Chrome\";v=\"143\", \"Not A(Brand\";v=\"24\"")
+        .with_header("sec-ch-ua-platform", "\"macOS\"")
+        .with_header("sec-fetch-dest", "document")
+        .with_header("sec-fetch-mode", "navigate")
+        .with_header("sec-fetch-site", "same-origin")
+        .with_header("cache-control", "max-age=0")
+}
+
+priv layer FixedSession: bl.Sessions {
+    fn create(data: str) -> bl.Session fails { bl.Fail } { bl.Session { id: "0123456789abcdef0123456789abcdef", data: data.clone() } }
+    fn load(id: str) -> Option<bl.Session> { .Some(bl.Session { id: id.clone(), data: "ada" }) }
+    fn save(_session: bl.Session) fails { bl.Fail } {}
+    fn destroy(_id: str) fails { bl.Fail } {}
+}
+
+/// The recommended stack and the router, for a request with a browser's headers.
+pub fn bench_full_stack(mut b: std.perf.Bencher) -> u64 {
+    let router = bench_routes()
+    let req = browser_request("/tasks/42")
+    let total: u64 = 0
+    provide { FixedSession, bl.Log.Off, std.sys.Random.Fixed } {
+        while b.step() {
+            let resp = bl.trace(req) { req =>
+                bl.access_log(req) { req =>
+                    bl.secure_headers(req) { req =>
+                        bl.sessions(req) { req => bl.recover(try answer(router, req)) }
+                    }
+                }
+            }
+            total = total.wrapping_add(resp.body.len())
+        }
+    }
+    total.black_box()
+}
+
+priv fn answer(router: bl.Router<BenchRoute>, req: bl.Req) -> bl.Resp fails { bl.Fail } {
+    let (_, req) = router.resolve(req)?
+    bl.Resp.text(200, "task ${req.param_u64("id")?}")
+}
+
+/// One match among 100 routes, as in a larger application.
+pub fn bench_route_large(mut b: std.perf.Bencher) -> u64 {
+    let router = bl.Router.new<u64>()
+    for i in 0..50 {
+        router = router.get("/api/resource$i", i).get("/api/resource$i/{id}", i)
+    }
+    let req = bl.Req.get("/api/resource40/42")
+    let total: u64 = 0
+    while b.step() {
+        if (try router.resolve(req)).is_ok() {
+            total = total.wrapping_add(1)
+        }
+    }
+    total.black_box()
+}
+
+/// Building the seven routes, which an application must not do on every request.
+pub fn bench_route_build(mut b: std.perf.Bencher) -> u64 {
+    let total: u64 = 0
+    while b.step() {
+        if (try bench_routes().resolve(bl.Req.get("/tasks/42/replies/7"))).is_ok() { total = total.wrapping_add(1) }
+    }
+    total.black_box()
+}
+
+priv const ROUTES: bl.Router<BenchRoute> = bench_routes()
+
+pub fn bench_route_const(mut b: std.perf.Bencher) -> u64 {
+    let total: u64 = 0
+    while b.step() {
+        if (try ROUTES.resolve(bl.Req.get("/tasks/42/replies/7"))).is_ok() { total = total.wrapping_add(1) }
+    }
+    total.black_box()
+}

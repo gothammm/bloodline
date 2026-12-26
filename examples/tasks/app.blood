@@ -13,17 +13,15 @@ priv enum Route {
     EndSession
 }
 
-priv fn router() -> bl.Router<Route> {
-    bl.Router.new<Route>()
-        .get("/healthz", .Health)
-        .get("/tasks", .ListTasks)
-        .get("/tasks/{id}", .ShowTask)
-        .post("/tasks", .CreateTask)
-        .post("/tasks/{id}/done", .FinishTask)
-        .delete("/tasks/{id}", .DeleteTask)
-        .post("/session", .StartSession)
-        .delete("/session", .EndSession)
-}
+priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
+    .get("/healthz", .Health)
+    .get("/tasks", .ListTasks)
+    .get("/tasks/{id}", .ShowTask)
+    .post("/tasks", .CreateTask)
+    .post("/tasks/{id}/done", .FinishTask)
+    .delete("/tasks/{id}", .DeleteTask)
+    .post("/session", .StartSession)
+    .delete("/session", .EndSession)
 
 /// Every request goes through these layers, outermost first.
 pub layer App: bl.Web needs { sql.Db, bl.Sessions, bl.Log, std.sys.Random } {
@@ -42,7 +40,7 @@ pub layer App: bl.Web needs { sql.Db, bl.Sessions, bl.Log, std.sys.Random } {
 
 priv fn handle(req: bl.Req) -> bl.Resp needs { sql.Db, bl.Sessions } fails { bl.Fail } {
     bl.limit_body(req, 64 * 1024)?
-    let (route, req) = router().resolve(req)?
+    let (route, req) = ROUTES.resolve(req)?
     // Anyone may start a session or read. Every other change needs a session and its CSRF token.
     if route != .StartSession {
         bl.require_csrf(req)?

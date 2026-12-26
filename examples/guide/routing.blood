@@ -9,18 +9,16 @@ priv enum Route {
     CreateTask
 }
 
-priv fn router() -> bl.Router<Route> {
-    bl.Router.new<Route>()
-        .get("/tasks", .ListTasks)
-        .get("/tasks/latest", .LatestTask)
-        .get("/tasks/{id}", .ShowTask)
-        .post("/tasks", .CreateTask)
-}
+priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
+    .get("/tasks", .ListTasks)
+    .get("/tasks/latest", .LatestTask)
+    .get("/tasks/{id}", .ShowTask)
+    .post("/tasks", .CreateTask)
 // docs: end
 
 // docs: resolve
 priv fn handle(req: bl.Req) -> bl.Resp fails { bl.Fail } {
-    let (route, req) = router().resolve(req)?
+    let (route, req) = ROUTES.resolve(req)?
     match route {
         .ListTasks => bl.Resp.text(200, "all tasks")
         .LatestTask => bl.Resp.text(200, "the latest task")

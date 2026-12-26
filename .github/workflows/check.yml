@@ -16,24 +16,11 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      BLOOD_VERSION: 0.0.23
-      # The install script at tag v0.0.23, and the Linux x86-64 archive it downloads.
-      INSTALLER_SHA256: efcfc001edd1fe2ca77705a0efbed7b780ce7efc7516ed6d64ec13699e1c6fc3
-      ARCHIVE_SHA256: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
     steps:
       - uses: actions/checkout@v5
 
       - name: Install Blood
-        run: |
-          cd "$RUNNER_TEMP"
-          curl -fsSLO --retry 5 --retry-all-errors "https://github.com/anomalyco/blood/raw/v$BLOOD_VERSION/tools/install/install.sh"
-          echo "$INSTALLER_SHA256  install.sh" | sha256sum -c -
-          # The script checks the archive against the release's SHA256SUMS.txt.
-          sh install.sh --version "$BLOOD_VERSION"
-          # It records the checksum of what it installed. Compare that with the one pinned here.
-          test "$(cat "$HOME/.blood/toolchains/v$BLOOD_VERSION/.archive-sha256")" = "$ARCHIVE_SHA256"
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+        run: sh scripts/install_blood.sh
 
       - name: Check
         run: sh scripts/check.sh
@@ -41,20 +28,38 @@ jobs:
       # Bloodwork is pinned to a commit, and built from source.
       - name: Measure coverage
         env:
-          BLOODWORK_COMMIT: 58e6b146f9ff63a5e810376b83e92179d25c94fa
+          BLOODWORK_COMMIT: f600c53e6798f55d6eb96d93033f19b14bdd8547
         run: |
           git init -q "$RUNNER_TEMP/bloodwork"
           git -C "$RUNNER_TEMP/bloodwork" fetch -q --depth 1 https://github.com/gothammm/bloodwork "$BLOODWORK_COMMIT"
           git -C "$RUNNER_TEMP/bloodwork" checkout -q FETCH_HEAD
           (cd "$RUNNER_TEMP/bloodwork" && blood build bloodwork.main --release -o bloodwork)
           mkdir "$RUNNER_TEMP/badges"
-          "$RUNNER_TEMP/bloodwork/bloodwork" packages/core packages/server packages/settings --exclude packages/core/bench.blood --fail-under 90 --badge "$RUNNER_TEMP/badges/coverage.json"
+          "$RUNNER_TEMP/bloodwork/bloodwork" packages/core packages/server packages/settings --exclude packages/core/bench.blood --exclude packages/server/bench.blood --fail-under 90 --badge "$RUNNER_TEMP/badges/coverage.json"
 
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           name: badges
           path: ${{ runner.temp }}/badges
+
+  # A job of its own, so that nothing else uses the machine while it measures.
+  speed:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Blood
+        run: sh scripts/install_blood.sh
+
+      - name: Compare with the version before
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git fetch -q --depth 1 origin "$BASE"
+          python3 scripts/speed.py "$BASE"
 
   # Puts the coverage badge on the `badges` branch, where shields.io reads it. A separate job, so that
   # nothing else here can write to the repository.

@@ -10,8 +10,9 @@ pub struct Req {
     pub path: str = "/"
     /// The text after `?`, before decoding. Read it with `req.query(name)`.
     pub raw_query: str = ""
-    /// Name and value pairs in wire order. Read them with `req.header(name)`.
-    pub headers: Vec<(str, str)> = []
+    /// The header lines as sent, such as `accept: text/plain\r\n`. Read them with `req.header(name)`,
+    /// which looks them up on demand, and add to them with `req.with_header(name, value)`.
+    pub raw_headers: str = ""
     pub body: str = ""
     /// Path parameters, decoded. Filled in by `Router.resolve`.
     pub params: Vec<(str, str)> = []
@@ -42,23 +43,35 @@ pub fn Req.delete(target: str) -> Req {
     Req.new("DELETE", target)
 }
 
+/// Adds a header. Line breaks in it become spaces, so it cannot turn into two.
 pub fn Req.with_header(move req: Req, name: str, value: str) -> Req {
-    req.headers.push((name.clone(), value.clone()))
+    req.raw_headers.push("${one_line(name)}: ${one_line(value)}\r\n")
     req
 }
 
 /// The first header with this name, ignoring case.
 pub fn Req.header(req: Req, name: str) -> Option<str> {
-    find_header(req.headers, name)
+    let text = req.raw_headers
+    let from: u64 = 0
+    while from < text.len() {
+        let end = std.text.find_byte_in(text, from, text.len(), '\n')
+        let colon = from + name.len()
+        if colon < end && text.byte(colon) == ':' && std.bytes.eq_ignore_ascii_case(text, from, colon, name) {
+            return .Some(text[colon + 1..end].trim().clone())
+        }
+        from = end + 1
+    }
+    .None
 }
 
 /// A cookie from the `Cookie` header.
 pub fn Req.cookie(req: Req, name: str) -> Option<str> {
     let line = req.header("cookie") ?? return .None
-    for pair in line.split(";") {
-        let (key, value) = split_pair(pair.trim())
-        if key == name {
-            return .Some(value)
+    for part in std.text.split_views(line, ";") {
+        let pair = part.trim()
+        let end = std.text.find_byte_in(pair, 0, pair.len(), '=')
+        if pair[0..end] == name {
+            return .Some(after(pair, end).to_owned())
         }
     }
     .None
@@ -86,10 +99,10 @@ pub fn Req.param_u64(req: Req, name: str) -> u64 fails { Fail } {
 
 /// A decoded query parameter: `?title=buy%20milk` gives `"buy milk"`.
 pub fn Req.query(req: Req, name: str) -> Option<str> {
-    for pair in req.raw_query.split("&") {
-        let (key, value) = split_pair(pair)
-        if form_decode(key) == name {
-            return .Some(form_decode(value))
+    for pair in std.text.split_views(req.raw_query, "&") {
+        let end = std.text.find_byte_in(pair, 0, pair.len(), '=')
+        if form_decode(pair[0..end]) == name {
+            return .Some(form_decode(after(pair, end)))
         }
     }
     .None
@@ -121,12 +134,9 @@ priv fn same_name(a: str, b: str) -> bool {
     a.len() == b.len() && std.bytes.eq_ignore_ascii_case(a, 0, a.len(), b)
 }
 
-/// Splits `key=value` at the first `=`, so values may contain `=` themselves.
-priv fn split_pair(pair: str) -> (str, str) {
-    match (try std.text.split_once(pair, "=")) {
-        .Ok(parts) => (parts.before.clone(), parts.after.clone())
-        .Err(_) => (pair.clone(), "")
-    }
+/// The value in `key=value`, where the first `=` is at `end`. Values may contain `=` themselves.
+priv fn after(pair: str, end: u64) -> view str from { pair } {
+    if end < pair.len() { pair[end + 1..] } else { "" }
 }
 
 priv fn form_decode(text: str) -> str {

@@ -57,9 +57,10 @@ priv fn to_wire(req: bl.Req) -> std.bytes.Bytes {
     if req.header("host").is_none() {
         out.push_str("host: localhost\r\n")
     }
-    for pair in req.headers {
-        if !describes_transfer(pair.0) && !breaks_line(pair.0) && !breaks_line(pair.1) {
-            out.push_str("${pair.0}: ${pair.1}\r\n")
+    for line in std.text.split_views(req.raw_headers, "\r\n") {
+        if line.contains(":") && !describes_transfer(line) && !breaks_line(line) {
+            out.push_str(line)
+            out.push_str("\r\n")
         }
     }
     if req.body != "" {
@@ -70,9 +71,14 @@ priv fn to_wire(req: bl.Req) -> std.bytes.Bytes {
     out
 }
 
-priv fn describes_transfer(name: str) -> bool {
-    let names: Vec<str> = ["content-length", "transfer-encoding", "trailer", "expect", "connection", "upgrade"]
-    names.contains(std.text.lower(name))
+priv const TRANSFER_HEADERS: [str; 6] = ["content-length", "transfer-encoding", "trailer", "expect", "connection", "upgrade"]
+
+priv fn describes_transfer(line: str) -> bool {
+    let end = std.text.find_byte_in(line, 0, line.len(), ':')
+    for name in TRANSFER_HEADERS {
+        if std.text.eq_ignore_ascii_case(line[0..end], name) { return true }
+    }
+    false
 }
 
 priv fn breaks_line(text: str) -> bool {

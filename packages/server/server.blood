@@ -61,12 +61,11 @@ priv fn refuse_body(head: bl.Req) -> bl.Resp needs { bl.Log } {
 priv fn read_head(req: http.Request) -> bl.Req {
     let block = req.head.headers
     let start = block.off.to_u64()
-    let lines = std.text.from_utf8_lossy(req.rx.view_of()[start..start + block.len.to_u64()])
     bl.Req {
         method: method_name(req.method()).clone()
         path: std.text.from_utf8_lossy(req.path())
         raw_query: std.text.from_utf8_lossy(req.query())
-        headers: parse_headers(lines)
+        raw_headers: std.text.from_utf8_lossy(req.rx.view_of()[start..start + block.len.to_u64()])
     }
 }
 
@@ -98,16 +97,17 @@ priv fn method_name(method: http.Method) -> str {
 
 /// `http` drops header names and values that could split the response, so a handler cannot
 /// inject a header by echoing user input.
-priv fn write_response(resp: bl.Resp) -> http.Response {
-    let out = if resp.data.len() > 0 {
-        http.Response.bytes(resp.status, resp.data.clone())
-    } else if resp.body == "" {
-        http.Response.empty(resp.status)
+priv fn write_response(move resp: bl.Resp) -> http.Response {
+    let bl.Resp { status, body, data, headers, .. } = move resp
+    let out = if data.len() > 0 {
+        http.Response.bytes(status, data)
+    } else if body == "" {
+        http.Response.empty(status)
     } else {
-        http.Response.text(resp.status, resp.body.clone())
+        http.Response.text(status, body)
     }
-    for pair in resp.headers {
-        out = if std.text.lower(pair.0) == "content-type" {
+    for pair in headers {
+        out = if std.text.eq_ignore_ascii_case(pair.0, "content-type") {
             out.with_content_type(pair.1)
         } else {
             out.with_added_header(pair.0, pair.1)

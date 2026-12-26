@@ -26,11 +26,13 @@ These are medians from `blood bench`, which uses an optimized build, on Apple si
 
 | Operation | Median |
 |---|---|
-| Match a route with two parameters, with seven routes defined | 130 ns |
-| Reject a path that matches no route | 70 ns |
-| Add secure headers and call `recover` | 50 ns |
+| Match a route with two parameters, with seven routes defined | 85 ns |
+| Match a route with one parameter, with 100 routes defined | 150 ns |
+| Reject a path that matches no route | 60 ns |
+| Add secure headers and call `recover` | 55 ns |
 | Build a `422` response | 70 ns |
-| Hash a 4 KB file for its `ETag` | 2.3 µs |
+| Run the [recommended stack](layers#recommended-stack) and the router, with the headers of a browser | 530 ns |
+| Hash a 4 KB file for its `ETag` | 2.4 µs |
 
 Run `blood bench` in the repository to measure them on your machine. Results vary between runs.
 

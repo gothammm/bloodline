@@ -1,0 +1,33 @@
+/// What the server does around the application, run with `blood bench`.
+namespace bl.server
+
+priv const WIRE: str = "GET /tasks/42?page=2 HTTP/1.1\r\nHost: tasks.example.com\r\nUser-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8\r\nAccept-Language: en-US,en;q=0.9,de;q=0.8\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nReferer: https://tasks.example.com/tasks?page=2&sort=created\r\nCookie: theme=dark; __Host-bl_session=0123456789abcdef0123456789abcdef\r\nSec-Fetch-Dest: document\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Site: same-origin\r\nCache-Control: max-age=0\r\n\r\n"
+
+/// Turning a parsed request with a browser's headers into a `bl.Req`.
+pub fn bench_read_head(mut b: std.perf.Bencher) -> u64 {
+    let wire = std.bytes.Bytes.new()
+    wire.push_str(WIRE)
+    let scan: u64 = 0
+    let http.Parsed.Whole(head) = http.next_request(wire, mut scan, wire.len()) else { return 0 }
+    let req = http.Request.from_wire(head, move wire)
+    let total: u64 = 0
+    while b.step() {
+        total = total.wrapping_add(last_byte(read_head(req).raw_headers))
+    }
+    total.black_box()
+}
+
+/// Reads the text, so that the compiler cannot leave out copying it.
+@inline(never)
+priv fn last_byte(text: str) -> u64 { text.byte(text.len() - 1).to_u64() }
+
+/// Turning a 4 KB page with the usual headers into what `http` sends.
+pub fn bench_write_response(mut b: std.perf.Bencher) -> u64 {
+    let page = "x".repeat(4096)
+    let total: u64 = 0
+    while b.step() {
+        let resp = bl.secure_headers(bl.Req.get("/")) { _ => bl.Resp.html(200, page.clone()) }
+        total = total.wrapping_add(write_response(resp).headers.len())
+    }
+    total.black_box()
+}
