@@ -19,25 +19,13 @@ fi
 
 if [ "$part" != tests ]; then
     # `blood check` and `blood test` can both pass on a `main` that does not build, so build them all.
-    # Three groups at the same time, each with a store of its own: nothing says that two blood
-    # commands can safely share one. The programs that take longest are in different groups.
+    # One at a time: nothing says that two blood commands can safely share one store, and three
+    # groups with a store each were no faster on a CI machine. CI keeps the store between runs.
     out=$(mktemp -d)
     trap 'rm -rf "$out"' EXIT
-    build() {
-        group=$1; shift
-        for entry in "$@"; do
-            blood build "$entry" --db "$out/store-$group" -o "$out/${entry%.main}" || { echo "FAILED: $entry"; return 1; }
-        done
-    }
-    build 1 dbtrial.main tasks.main hello.main settings.main docs.main docsite.main > "$out/build-1.log" 2>&1 & one=$!
-    build 2 jobstrial.main authtrial.main api.main soak.main speed.main > "$out/build-2.log" 2>&1 & two=$!
-    build 3 login.main crashy.main processes.main workers.main database.main > "$out/build-3.log" 2>&1 & three=$!
-    failed=
-    wait "$one" || failed=1
-    wait "$two" || failed=1
-    wait "$three" || failed=1
-    cat "$out"/build-*.log
-    [ -z "$failed" ] || exit 1
+    for entry in hello.main settings.main processes.main workers.main database.main crashy.main dbtrial.main authtrial.main jobstrial.main login.main soak.main api.main tasks.main docs.main docsite.main speed.main; do
+        blood build "$entry" -o "$out/${entry%.main}"
+    done
 
     "$out/docsite"
 

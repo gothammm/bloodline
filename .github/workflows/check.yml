@@ -53,8 +53,19 @@ jobs:
       - name: Install Blood
         run: sh scripts/install_blood.sh
 
+      # What Blood compiled in earlier runs. Only this job uses it: `check` compiles and tests
+      # everything from nothing, so a stale entry here cannot hide a failing test.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/blood
+          key: blood-store-${{ hashFiles('scripts/install_blood.sh', 'package.lock') }}-${{ github.sha }}
+          restore-keys: blood-store-${{ hashFiles('scripts/install_blood.sh', 'package.lock') }}-
+
       - name: Build, and try the failures
         run: sh scripts/check.sh builds
+
+      - name: Keep the stored builds small
+        run: blood cache prune --max-gb 2
 
   # A job of its own, so that nothing else uses the machine while it measures.
   speed:
