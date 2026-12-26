@@ -12,14 +12,12 @@ Dep {
     name: "bl.ratelimit"
     source: .Git {
         url: "https://github.com/gothammm/bloodline.git"
-        rev: "<commit>"
+        tag: "v0.4.0"
         path: "packages/ratelimit"
     }
     caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
 }
 ```
-
-> `bl.ratelimit` is not part of a release yet. Until version 0.4, use a commit from the `main` branch.
 
 ## Quick Start
 

@@ -14,7 +14,7 @@ Dep {
     name: "bl.auth"
     source: .Git {
         url: "https://github.com/gothammm/bloodline.git"
-        rev: "<commit>"
+        tag: "v0.4.0"
         path: "packages/auth"
     }
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
@@ -22,8 +22,6 @@ Dep {
 ```
 
 The HTTP client it uses requires the same `grants` as `bl.server`, see [Getting started](start).
-
-> `bl.auth` is not part of a release yet. Until version 0.4, use a commit from the `main` branch.
 
 ## Quick Start
 

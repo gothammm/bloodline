@@ -14,14 +14,12 @@ Dep {
     name: "bl.jobs"
     source: .Git {
         url: "https://github.com/gothammm/bloodline.git"
-        rev: "<commit>"
+        tag: "v0.4.0"
         path: "packages/jobs"
     }
     caps: [.Clock, .Net, .Random, .Scheduler]
 }
 ```
-
-> `bl.jobs` is not part of a release yet. Until version 0.4, use a commit from the `main` branch.
 
 Add its table to your [migrations](migrations):
 

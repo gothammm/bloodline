@@ -13,14 +13,12 @@ Dep {
     name: "bl.mcp"
     source: .Git {
         url: "https://github.com/gothammm/bloodline.git"
-        rev: "<commit>"
+        tag: "v0.4.0"
         path: "packages/mcp"
     }
     caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
 }
 ```
-
-> `bl.mcp` is not part of a release yet. Until version 0.4, use a commit from the `main` branch.
 
 ## Quick Start
 
@@ -54,6 +52,10 @@ bl.Later.keep(id, resp.body)
 ```
 
 The body that you pass to `promise` has to be a JSON-RPC message as well.
+
+## Large Messages
+
+Two limits apply: the server accepts request bodies up to 1 MB, and `bl.mcp` accepts messages up to 4 MB. If a tool takes files, raise `body` in `bl.server.Limits`, and `max_message` in `bl.mcp.Server` as well if 4 MB is not enough.
 
 ## Limitations
 

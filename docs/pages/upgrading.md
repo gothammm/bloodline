@@ -3,11 +3,16 @@ lead: Migrate an application to a newer version of Bloodline.
 
 ## From 0.3 to 0.4
 
-> Version 0.4 is not released yet.
+Version 0.4 adds [login](login), [database support](database) with [migrations](migrations), [deadlines and a circuit breaker](resilience) and [query diagnostics](diagnostics), [background jobs](jobs), [late responses](later), [rate limits](ratelimit) and [tools for agents](mcp). Most applications only need to change their manifest.
 
-Version 0.4 adds [login](login), [database support](database) with [migrations](migrations), [deadlines and a circuit breaker](resilience) and [query diagnostics](diagnostics), [late responses](later), [rate limits](ratelimit) and [tools for agents](mcp). Applications that do not use live updates need no changes.
+### Update the Manifest
+
+Change `tag` to `"v0.4.0"` for all Bloodline packages, and run `blood pkg lock`. Version 0.4 requires Blood 0.0.23, as version 0.3 does.
+
+### Changes in Behavior
 
 - **Live updates**: every live response now starts with an event named `bl-open`, and has the header `content-encoding: identity` unless you set another one. Remove your own first event if you sent one to get past a proxy. A client that treats every event alike has to ignore this one.
+- **Worker threads**: `bl.server.Workers` has the new field `inline` and is no longer `Copy`. If you pass the same value to more than one call, write `workers.clone()`.
 
 ## From 0.2 to 0.3
 

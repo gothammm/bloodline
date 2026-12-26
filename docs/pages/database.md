@@ -19,14 +19,12 @@ Dep {
     name: "bl.db"
     source: .Git {
         url: "https://github.com/gothammm/bloodline.git"
-        rev: "<commit>"
+        tag: "v0.4.0"
         path: "packages/db"
     }
     caps: [.Clock, .Net, .Scheduler]
 }
 ```
-
-> `bl.db` is not part of a release yet. Until version 0.4, use a commit from the `main` branch.
 
 ## Quick Start
 
