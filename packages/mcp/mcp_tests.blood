@@ -95,3 +95,11 @@ test "a website may only ask when it is on the list" {
     assert send(post("{}").with_header("origin", "https://a.example.evil"), one).status == 403
     assert send(from, Server { name: "x", version: "1", origins: ["*"] }).status == 200
 }
+
+test "a message may be as large as the server says" {
+    let long = post("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"greet\",\"arguments\":{\"name\":\"${"x".repeat(5_000_000)}\"}}}")
+    assert send(long).body.contains("-32600")
+    assert send(long, Server { name: "x", version: "1", max_message: 6_000_000 }).body.contains("Hello, xxx")
+    let small = Server { name: "x", version: "1", max_message: 10 }
+    assert send(post(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#), small).body.contains("-32600")
+}

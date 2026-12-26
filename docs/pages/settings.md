@@ -76,7 +76,7 @@ Dep {
     name: "bl.settings"
     source: .Git {
         url: "https://github.com/gothammm/bloodline.git"
-        tag: "v0.3.0"
+        tag: "v0.4.0"
         path: "packages/settings"
     }
     caps: [.Env, .Fs, .Stdio]

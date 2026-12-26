@@ -1,7 +1,7 @@
 /// What an application needs around any `sql.Db`: deadlines, a circuit breaker and migrations.
 Package {
     name: "bl.db"
-    version: "0.3.0"
+    version: "0.4.0"
     caps: [.Clock, .Net]
     deps: [
         Dep { name: "sql", source: .Blood, caps: [.Clock] }

@@ -2,7 +2,7 @@
 Package {
     name: "dbtrial"
     entry: "dbtrial.main"
-    version: "0.3.0"
+    version: "0.4.0"
     deps: [
         Dep { name: "bl.db", source: .Path { path: "../../packages/db" }, caps: [.Clock, .Net] }
         Dep { name: "log", source: .Blood, caps: [.Clock, .Env, .Fs, .Stdio] }

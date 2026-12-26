@@ -20,6 +20,8 @@ pub struct Server {
     /// `Origin`, and agents outside of a browser send none. Without this check, any page that somebody opens could use a
     /// server on that person's own computer.
     pub origins: Vec<str> = []
+    /// The largest message, in bytes. A larger one is refused with an error that says so.
+    pub max_message: u64 = mcp.DEFAULT_MAX_MESSAGE_BYTES
 }
 
 /// The answer to an event.
@@ -52,7 +54,7 @@ pub fn respond(req: bl.Req, server: Server, move catalog: mcp.Catalog, handle: m
     if version != "" && !is_known(version) { fail .BadRequest }
 
     let instructions: Option<str> = if server.instructions == "" { .None } else { .Some(server.instructions.clone()) }
-    let config = mcp.Session.Config { instructions, ..mcp.Session.Config.new(server.name.clone(), server.version.clone()) }
+    let config = mcp.Session.Config { instructions, max_message_bytes: server.max_message, ..mcp.Session.Config.new(server.name.clone(), server.version.clone()) }
     let session = mcp.Session.new(move config, move catalog) catch { _ => fail .Internal }
     if !begins_alone(req.body) { shake_hands(mut session, version) }
 
