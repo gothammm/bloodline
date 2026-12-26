@@ -59,7 +59,9 @@ jobs:
         with:
           path: ~/.cache/blood
           key: blood-store-${{ hashFiles('scripts/install_blood.sh', 'package.lock') }}-${{ github.sha }}
-          restore-keys: blood-store-${{ hashFiles('scripts/install_blood.sh', 'package.lock') }}-
+          restore-keys: |
+            blood-store-${{ hashFiles('scripts/install_blood.sh', 'package.lock') }}-
+            blood-store-
 
       - name: Build, and try the failures
         run: sh scripts/check.sh builds

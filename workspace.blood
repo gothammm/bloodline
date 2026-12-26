@@ -1,8 +1,7 @@
 Workspace {
     members: ["packages/core", "packages/server", "packages/settings", "packages/db", "packages/auth", "packages/ratelimit", "packages/mcp", "packages/jobs", "examples/tasks", "examples/login", "examples/guide", "examples/api", "tests/processes", "tests/db", "tests/auth", "tests/jobs", "tests/soak", "docs", "tools/docs", "tools/speed"]
     grants: [
-        // The HTTP stack: timers, TLS root certificates and sockets.
-        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        // The HTTP stack: TLS root certificates and sockets.
         Grant { via: ["http", "tls"], caps: [.Fs] }
         Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
         // PostgreSQL: a socket, TLS root certificates and the SCRAM nonce.

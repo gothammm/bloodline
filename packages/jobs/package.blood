@@ -6,5 +6,6 @@ Package {
     deps: [
         Dep { name: "bl.db", caps: [.Clock, .Net, .Scheduler] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "schedule", source: .Blood, caps: [.Clock] }
     ]
 }

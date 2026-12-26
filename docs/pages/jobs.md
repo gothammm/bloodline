@@ -21,7 +21,7 @@ Dep {
 }
 ```
 
-Add its table to your [migrations](migrations):
+Add its tables to your [migrations](migrations):
 
 ```text
 bl.db.migrate([bl.jobs.migrations(), app.migrations()])?
@@ -44,7 +44,7 @@ A handler receives the job and returns `.Ok(())`, or `.Err` with the reason. The
 ```blood jobs-handle
 ```
 
-`bl.jobs.work` runs the handler for each job that is due. It returns when its task is cancelled:
+`bl.jobs.work` runs the handler for each job that is due, and adds [recurring jobs](jobs#recurring-jobs). It returns when its task is cancelled:
 
 ```blood jobs-work
 ```
@@ -86,6 +86,23 @@ On PostgreSQL, workers borrow with `FOR UPDATE SKIP LOCKED`, so they do not wait
 
 On an M4 Pro, one worker on SQLite ran 6,500 small jobs per second with a million jobs in the queue. Four workers on PostgreSQL ran 10,000 per second, with `fsync` off.
 
+## Recurring Jobs
+
+`bl.jobs.cron` takes a name, a cron expression with five fields and the job to add. Pass the list to `bl.jobs.work`, as in the [Quick Start](jobs#quick-start), or an empty list if you have none:
+
+```text
+bl.jobs.cron("weekly", "0 6 * * 1", Mail.Reminder { user: "admin", days: 7 })?
+```
+
+- Times are in UTC. An expression that is not valid fails with `schedule.CronError` at startup.
+- The name identifies the recurring job in the database, and has to be unique in its queue.
+- Any number of workers can have the same list. The time of the next run is kept in the table `bl_jobs_cron`, and one worker adds each run.
+- Runs that were missed while no worker was up are added once, not once for each missed run.
+- If you change the expression, the next run follows the new one.
+- Workers look for due jobs before each batch and at least every `poll_ms`, so a run starts up to that much later, or after the current batch.
+
+`bl.jobs.add_due` adds the due jobs without running any, for a loop of your own.
+
 ## Retries
 
 When a handler returns `.Err`, the job is tried again later. The delay starts at `backoff_ms` and doubles with each attempt, up to `max_backoff_ms`. The actual wait is a random time between half of the delay and the whole delay, so that jobs which failed together do not return together.
@@ -113,7 +130,6 @@ Run jobs in a test with `run_once`, on an SQLite database in memory. `std.sys.Cl
 
 ## Limitations
 
-- There is no schedule for recurring jobs yet.
 - A queue has no limit on how many of its jobs run at once, apart from the number of workers.
 - A worker runs the jobs of a batch one after the other. Start more workers for more throughput.
 - The loan is not renewed while a handler runs.

@@ -17,6 +17,11 @@ pub fn migrations() -> bl.db.Migrations {
                 name: "jobs"
                 up: "CREATE TABLE bl_jobs (id TEXT PRIMARY KEY, queue TEXT NOT NULL, payload TEXT NOT NULL, priority BIGINT NOT NULL, run_at_ms BIGINT NOT NULL, attempts BIGINT NOT NULL, max_attempts BIGINT NOT NULL, lease_until_ms BIGINT NOT NULL, lease_id TEXT NOT NULL, failed BIGINT NOT NULL, last_error TEXT NOT NULL, unique_key TEXT, created_ms BIGINT NOT NULL, UNIQUE (queue, unique_key)); CREATE INDEX bl_jobs_next ON bl_jobs (queue, failed, priority DESC, run_at_ms, id)"
             }
+            sql.Migration {
+                version: 2
+                name: "recurring jobs"
+                up: "CREATE TABLE bl_jobs_cron (queue TEXT NOT NULL, name TEXT NOT NULL, expression TEXT NOT NULL, next_ms BIGINT NOT NULL, PRIMARY KEY (queue, name))"
+            }
         ]
     }
 }
@@ -43,6 +48,10 @@ pub fn push<J: Job + std.Json>(job: J) -> bool needs { sql.Db, std.sys.Clock, st
 
 /// Adds a job. Returns `false` if a job with the same `unique_key` already waits.
 pub fn push_with<J: Job + std.Json>(job: J, options: PushOptions) -> bool needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    insert(Job.queue<J>(), std.json.encode(job), options)?
+}
+
+priv fn insert(queue: str, payload: str, options: PushOptions) -> bool needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
     let now = now_ms()
     let noise = std.sys.Random.bytes(8) catch { _ => fail .Internal }
     // The time comes first, so that jobs of the same priority and time start in the order they were added.
@@ -52,7 +61,7 @@ pub fn push_with<J: Job + std.Json>(job: J, options: PushOptions) -> bool needs 
     let key: sql.Val = match options.unique_key { .Some(k) => sql.text(k), .None => .Null }
     let added = sql.exec(
         "INSERT INTO bl_jobs (id, queue, payload, priority, run_at_ms, attempts, max_attempts, lease_until_ms, lease_id, failed, last_error, unique_key, created_ms) VALUES (?, ?, ?, ?, ?, 0, ?, 0, '', 0, '', ?, ?) ON CONFLICT (queue, unique_key) DO NOTHING",
-        [sql.text(id), sql.text(Job.queue<J>()), sql.text(std.json.encode(job)), sql.int(options.priority), sql.int(now + options.delay_ms), sql.int(options.max_attempts), key, sql.int(now)]
+        [sql.text(id), sql.text(queue), sql.text(payload), sql.int(options.priority), sql.int(now + options.delay_ms), sql.int(options.max_attempts), key, sql.int(now)]
     )?
     added == 1
 }
@@ -156,11 +165,12 @@ pub fn run_once<J: Job + std.Json>(options: WorkOptions, handle: J -> Result<(),
     taken.len()
 }
 
-/// Runs jobs until the task is cancelled. When the queue is empty or the database does not
+/// Adds the recurring jobs in `crons` when they are due, and runs jobs until the task is cancelled. When the queue is empty or the database does not
 /// answer, it waits for `options.poll_ms`.
-pub fn work<J: Job + std.Json>(options: WorkOptions, handle: J -> Result<(), str> from { handle }) needs { sql.Db, std.sys.Clock, std.sys.Random } {
+pub fn work<J: Job + std.Json>(options: WorkOptions, crons: [Cron<J>], handle: J -> Result<(), str> from { handle }) needs { sql.Db, std.sys.Clock, std.sys.Random } {
     loop {
         if std.tasks.scope_cancelled() { break }
+        let _ = (try add_due<J>(crons)).ok()
         let done: Result<u64, sql.Error> = try run_once<J>(options, handle)
         if !(done is .Ok(n) && n > 0) { std.sys.Clock.sleep(std.time.millis(options.poll_ms)) }
     }

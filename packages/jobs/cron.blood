@@ -1,0 +1,56 @@
+namespace bl.jobs
+
+/// A job that is added again and again. Make one with [[cron]].
+pub struct Cron<J> {
+    priv name: str
+    priv expression: str
+    priv schedule: schedule.CronSchedule
+    priv job: J
+}
+
+/// A job that is added at the times of a cron expression, in UTC: `cron("report", "0 6 * * 1-5", job)`
+/// is 6:00 on weekdays. `name` identifies it in the database and has to be unique in its queue.
+pub fn cron<J: Job + std.Json>(name: str, expression: str, move job: J) -> Cron<J> fails { schedule.CronError } {
+    Cron<J> { name: name.clone(), expression: expression.clone(), schedule: schedule.CronSchedule.parse(expression)?, job }
+}
+
+@derive(sql.Row)
+priv struct Planned { expression: str, next_ms: i64 }
+
+/// Adds the recurring jobs that are due, and returns how many. Any number of processes can call it
+/// at the same time: only one of them adds each run. Runs that were missed while no process was
+/// up are added once, not once for each.
+pub fn add_due<J: Job + std.Json>(crons: [Cron<J>]) -> u64 needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let count: u64 = 0
+    for c in crons { if add_if_due<J>(c)? { count += 1 } }
+    count
+}
+
+priv fn add_if_due<J: Job + std.Json>(c: Cron<J>) -> bool needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let queue = Job.queue<J>()
+    let now = now_ms()
+    let .Some(next_ns) = c.schedule.next_after_utc(now * 1_000_000) else { return false }
+    let next = next_ns / 1_000_000
+    let planned = sql.query_opt<Planned>("SELECT expression, next_ms FROM bl_jobs_cron WHERE queue = ? AND name = ?", [sql.text(queue), sql.text(c.name)])?
+    let .Some(p) = planned else {
+        let _ = sql.exec("INSERT INTO bl_jobs_cron (queue, name, expression, next_ms) VALUES (?, ?, ?, ?) ON CONFLICT (queue, name) DO NOTHING", [sql.text(queue), sql.text(c.name), sql.text(c.expression), sql.int(next)])?
+        return false
+    }
+    if p.expression != c.expression {
+        let _ = sql.exec("UPDATE bl_jobs_cron SET expression = ?, next_ms = ? WHERE queue = ? AND name = ?", [sql.text(c.expression), sql.int(next), sql.text(queue), sql.text(c.name)])?
+        return false
+    }
+    if p.next_ms > now { return false }
+    start_run(queue, c.name, std.json.encode(c.job), p.next_ms, next)?
+}
+
+/// Only one process moves the time on, and the job is added in the same transaction.
+priv fn start_run(queue: str, name: str, payload: str, planned: i64, next: i64) -> bool needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    sql.tx_write() { mut t =>
+        provide { sql.InTx(t.id()) } {
+            let mine = sql.exec("UPDATE bl_jobs_cron SET next_ms = ? WHERE queue = ? AND name = ? AND next_ms = ?", [sql.int(next), sql.text(queue), sql.text(name), sql.int(planned)])? == 1
+            if mine { let _ = insert(queue, payload, PushOptions {})? }
+            mine
+        }
+    }?
+}

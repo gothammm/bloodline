@@ -153,7 +153,7 @@ test "bl.jobs.a worker stops when its task is cancelled" {
                 let done: Result<bool, sql.Error> = try {
                     provide { sql.sqlite.Memory } {
                         let _ = bl.db.migrate([bl.jobs.migrations()])?
-                        bl.jobs.work<Mail>(bl.jobs.WorkOptions { poll_ms: 5 }) { _job => .Ok(()) }
+                        bl.jobs.work<Mail>(bl.jobs.WorkOptions { poll_ms: 5 }, []) { _job => .Ok(()) }
                         true
                     }
                 }
@@ -164,5 +164,34 @@ test "bl.jobs.a worker stops when its task is cancelled" {
             true
         }
         assert stopped
+    }
+}
+
+test "bl.jobs.a recurring job is added once for each time, and once for all that were missed" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = bl.db.migrate([bl.jobs.migrations()])?
+        let hourly = [bl.jobs.cron("tidy", "0 * * * *", Mail.Reminder { id: 1 })?]
+        assert bl.jobs.add_due<Mail>(hourly)? == 0
+        std.sys.Clock.Test.advance(std.time.seconds(3_600))
+        assert bl.jobs.add_due<Mail>(hourly)? == 1
+        // Another process that asks at the same time finds nothing to add.
+        assert bl.jobs.add_due<Mail>(hourly)? == 0
+        assert reminders(bl.jobs.WorkOptions {})? == [1]
+        std.sys.Clock.Test.advance(std.time.seconds(5 * 3_600))
+        assert bl.jobs.add_due<Mail>(hourly)? == 1
+        assert bl.jobs.add_due<Mail>(hourly)? == 0
+        assert reminders(bl.jobs.WorkOptions {})? == [1]
+    }
+}
+
+test "bl.jobs.a changed expression replaces the time that was planned" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = bl.db.migrate([bl.jobs.migrations()])?
+        assert bl.jobs.add_due<Mail>([bl.jobs.cron("tidy", "* * * * *", Mail.Reminder { id: 1 })?])? == 0
+        let yearly = [bl.jobs.cron("tidy", "0 0 1 1 *", Mail.Reminder { id: 1 })?]
+        assert bl.jobs.add_due<Mail>(yearly)? == 0
+        std.sys.Clock.Test.advance(std.time.seconds(3_600))
+        assert bl.jobs.add_due<Mail>(yearly)? == 0
+        assert (try bl.jobs.cron("tidy", "61 * * * *", Mail.Reminder { id: 1 })) is .Err(_)
     }
 }

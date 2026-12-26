@@ -47,12 +47,13 @@ priv fn deliver(job: Mail) -> Result<(), str> needs { Mailer } {
 // docs: end
 
 // docs: jobs-work
-pub fn work(url: str) needs { std.sys.Host, Mailer } fails { sql.Error } {
+pub fn work(url: str) needs { std.sys.Host, Mailer } fails { sql.Error, schedule.CronError } {
     let pool = sql.pg.Pool.open_url(url)?
     defer sql.pg.Pool.close(move pool)
     provide { sql.pg.Pooled(pool) } {
         let _ = bl.db.migrate([bl.jobs.migrations(), tables()])?
-        bl.jobs.work<Mail>(bl.jobs.WorkOptions {}) { job => deliver(job) }
+        let crons = [bl.jobs.cron("weekly", "0 6 * * 1", Mail.Reminder { user: "admin", days: 7 })?]
+        bl.jobs.work<Mail>(bl.jobs.WorkOptions {}, crons) { job => deliver(job) }
     }
 }
 // docs: end
