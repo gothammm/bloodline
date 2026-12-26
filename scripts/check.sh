@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 blood pkg fetch # a fresh clone has none of the locked packages yet
 blood check
 # Only the framework: warnings in the examples and the docs server make a full lint exit with 1.
-blood lint packages/core packages/server
+blood lint packages/core packages/server packages/settings
 blood test
 python3 docs/build.py
 
@@ -14,6 +14,6 @@ python3 docs/build.py
 # One at a time: nothing says that two blood commands can safely share one store.
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-for entry in hello.main api.main tasks.main docs.main; do
+for entry in hello.main settings.main api.main tasks.main docs.main; do
     blood build "$entry" -o "$out/${entry%.main}"
 done

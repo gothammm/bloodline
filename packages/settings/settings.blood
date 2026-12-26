@@ -1,0 +1,26 @@
+/// Settings from the environment and `.env` files, read once at startup into a struct.
+namespace bl.settings
+
+/// Reads every field of `C`, a struct with `@derive(config.Config)`.
+///
+/// A value comes from the first of these that has it: the environment, `.env.local`, `.env`, the
+/// field's default. Both files are looked up in `folder`, and neither has to exist.
+///
+/// When settings are missing or wrong, it lists all of them on standard error and fails. It prints
+/// the list itself because Blood shows only the type of an error that `main` fails with. Neither the
+/// list nor the error contains a value.
+pub fn load<C: config.Config>(folder: str = ".") -> C from {} needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { config.Error } {
+    let names: Vec<str> = []
+    for (name, _) in std.sys.Env.vars() { names.push(name.clone()) }
+    let loader = config.Loader.new()
+        .with_dotenv_file("$folder/.env", true)
+        .with_dotenv_file("$folder/.env.local", true)
+        .with_env_keys(names)
+    match (try loader.decode<C>()) {
+        .Ok(settings) => settings,
+        .Err(e) => {
+            std.sys.Stdio.eprintln("$e")
+            fail e
+        },
+    }
+}

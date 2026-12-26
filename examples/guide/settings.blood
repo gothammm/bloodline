@@ -1,0 +1,32 @@
+namespace settings
+
+// docs: settings
+@derive(config.Config)
+struct Settings {
+    @config.Config(key: "DATABASE_URL")
+    database_url: std.Redacted<str>,
+    @config.Config(key: "GOOGLE_CLIENT_SECRET")
+    google_secret: std.Redacted<str>,
+    @config.Config(key: "PORT")
+    port: u16 = 8080,
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict, config.Error } {
+    let settings = bl.settings.load<Settings>()?
+    provide { bl.Log.Stderr, hello.App } {
+        bl.server.serve(settings.port)?
+    }
+}
+// docs: end
+
+// docs: settings-test
+test "the environment wins over .env" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Null } {
+        std.sys.write_text(".env", "DATABASE_URL=app.db\nGOOGLE_CLIENT_SECRET=s3cret\nPORT=3000")?
+        std.sys.Env.Test.set("PORT", "9000")
+        let settings = bl.settings.load<Settings>()?
+        assert settings.port == 9000
+        assert settings.google_secret.eq_str("s3cret")
+    }
+}
+// docs: end

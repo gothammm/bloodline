@@ -61,7 +61,8 @@ Everything beyond the core is a package of its own, which an app installs when i
 ```text
 packages/
   core/      bl          requests, routing, middleware, supervision
-  server/    bl.server   HTTP, processes, workers, settings
+  server/    bl.server   HTTP, processes, workers
+  settings/  bl.settings settings and .env files
   db/        bl.db       pools, retries, migrations       needs core
   auth/      bl.auth     Google and GitHub login          needs db
   jobs/      bl.jobs     background jobs, cron            needs db
@@ -144,7 +145,7 @@ Because our packages have no special access, anybody can write one that works ju
 - **Deadlines.** Each request gets one, and database calls and jobs further down respect it.
 - **A clean stop.** SIGTERM turns `/readyz` to 503, finishes open requests, then closes the pools.
 - **A cheaper request.** Read headers and queries on demand, stop copying the request in every layer and the body on the way out, and compile routes into a tree.
-- **Settings from the environment and a `.env` file.** An app describes its settings once, as a struct:
+- **Settings from the environment and a `.env` file** (done: `bl.settings`). It is a package of its own, so that only apps that use it have to allow access to their environment. An app describes its settings once, as a struct:
 
   ```text
   @derive(config.Config)
@@ -154,14 +155,14 @@ Because our packages have no special access, anybody can write one that works ju
       @config.Config(key: "PORT") port: u16 = 8080
   }
 
-  let settings = bl.settings<Settings>()?
+  let settings = bl.settings.load<Settings>()?
   ```
 
   - Order: the real environment, then `.env.local`, then `.env`, then the default. So a server's own settings always win, and `.env` is not needed in production.
   - A missing or wrong setting stops the app at startup, with a list of everything that is wrong. Values of secrets are never printed.
   - Secrets are `Redacted`, so a log line cannot show one by accident.
   - Bloodline's own parts read the usual names, such as `DATABASE_URL`, `GOOGLE_CLIENT_ID` and `GITHUB_CLIENT_ID`.
-  - New projects get a `.env.example` to commit, and a `.gitignore` that keeps `.env` out of git. A warning appears when other users of the machine can read `.env`. The static file server already refuses to send it.
+  - New projects get a `.env.example` to commit, and a `.gitignore` that keeps `.env` out of git. The static file server already refuses to send it.
 - **Benchmarks in CI.** A change that makes the framework more than 5% slower fails. Runners are noisy, so both versions run side by side on the same one.
 
 **Done when**, on Linux:
@@ -350,9 +351,34 @@ These run from stage 1 on, and grow with it:
 ## First steps
 
 1. Benchmark scripts and a baseline on Linux.
-2. A trial of the parent with several processes, on Linux and macOS.
-3. A trial of a handler on a worker that queries PostgreSQL.
-4. Settings and `.env`.
+2. A trial of the parent with several processes, on Linux and macOS. Done: it works, see below.
+3. A trial of a handler on a worker that queries PostgreSQL. Done: it works, see below.
+4. Settings and `.env`. Done.
 5. Reading requests on demand.
 
-Trials 2 and 3 decide how the rest of stage 1 is built.
+### What the trials showed
+
+Measured on 2026-12-26 with Blood 0.0.23.
+
+**Several processes on one port**
+
+- On Linux the system spreads new connections over the processes. With a crash about once a second under 2,000 requests a second, every other request was answered.
+- On macOS several processes can share the port, but one of them gets every connection. There they protect against a crash (4 of 10,000 requests lost) and add no speed.
+- Children stay behind when the parent is killed with `kill -9`, so each has to watch for that and stop.
+- How speed grows with the number of cores is not measured yet. The Linux machine in the trial had two cores, shared with the load test. It needs one with at least 8.
+
+**Handlers on workers, with PostgreSQL** (macOS, 32 connections)
+
+| | Result |
+|---|---|
+| quick route, alone | p99 0.37 ms |
+| quick route, while 4 handlers sleep for a second | p99 0.37 ms |
+| one query per request, 1 worker | 17,000 requests a second |
+| the same with 4 workers | 43,000 |
+| 400 slow requests at once, with room for 256 | the rest get a 503 at once |
+| the database stops | 503 in 1 ms |
+| the database is back | the next request works |
+
+An app that needs `sql.Db` runs there unchanged: the worker holds the pool and gives each request a database from it. Eight workers were slower than four (39,000), for a reason still to be found. Requests that wait in the queue still need a deadline.
+
+So stage 1 uses both: processes for cores and crashes, workers for handlers that wait.

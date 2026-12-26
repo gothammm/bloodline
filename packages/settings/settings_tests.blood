@@ -1,0 +1,90 @@
+namespace bl.settings
+
+@derive(config.Config)
+priv struct Sample {
+    @config.Config(key: "DATABASE_URL")
+    database_url: std.Redacted<str>,
+    @config.Config(key: "APP_NAME")
+    name: str = "app",
+    @config.Config(key: "PORT")
+    port: u16 = 8080,
+}
+
+/// What `load` prints when it fails, or "" when it does not. The error says the same.
+priv fn problems() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.Malformed } {
+    match (try load<Sample>()) {
+        .Ok(_) => "",
+        .Err(e) => {
+            let printed = std.sys.Stdio.Capture.stderr_text()?
+            assert printed == "$e\n"
+            printed
+        },
+    }
+}
+
+test "the environment wins over .env.local, which wins over .env, which wins over the default" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.write_text(".env", "DATABASE_URL=from-env-file\nAPP_NAME=from-env-file\nPORT=1\n")?
+        std.sys.write_text(".env.local", "APP_NAME=from-local\nPORT=2\n")?
+        std.sys.Env.Test.set("PORT", "3")
+        let s = load<Sample>()?
+        assert s.database_url.eq_str("from-env-file")
+        assert s.name == "from-local"
+        assert s.port == 3
+    }
+}
+
+test "no file is needed, and a missing setting takes its default" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("DATABASE_URL", "db")
+        let s = load<Sample>()?
+        assert s.name == "app"
+        assert s.port == 8080
+    }
+}
+
+test "the files can be in another folder" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("conf")?
+        std.sys.write_text("conf/.env", "DATABASE_URL=db\nPORT=9\n")?
+        assert load<Sample>("conf")?.port == 9
+        assert problems()?.contains("DATABASE_URL")
+    }
+}
+
+test "quotes, comments, export and = inside a value" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.write_text(".env", "# a comment\n\nexport APP_NAME=\"two words\"\nDATABASE_URL=postgres://u:p@host/db?a=b\nPORT=7 # the port\n")?
+        let s = load<Sample>()?
+        assert s.name == "two words"
+        assert s.database_url.eq_str("postgres://u:p@host/db?a=b")
+        assert s.port == 7
+    }
+}
+
+test "every wrong setting is named at once, and no value is shown" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.write_text(".env", "PORT=hunter2\n")?
+        let text = problems()?
+        assert text.contains("DATABASE_URL")
+        assert text.contains("PORT")
+        assert !text.contains("hunter2")
+    }
+}
+
+test "a broken line is reported with its place, without the line itself" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.write_text(".env", "DATABASE_URL=db\nhunter2\n")?
+        let text = problems()?
+        assert text.contains(".env:2")
+        assert !text.contains("hunter2")
+    }
+}
+
+test "a secret does not show when the settings are printed" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("DATABASE_URL", "hunter2")
+        let s = load<Sample>()?
+        assert !"${s.database_url}".contains("hunter2")
+    }
+}

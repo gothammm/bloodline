@@ -27,7 +27,7 @@ REPO = "https://github.com/gothammm/bloodline"
 NAV = [
     ("Learn", ["start", "api", "routing", "handlers", "layers"]),
     ("Build", ["sessions", "files", "live", "typescript", "testing"]),
-    ("Run", ["operations", "limits", "upgrading"]),
+    ("Run", ["settings", "operations", "limits", "upgrading"]),
     ("Example", ["tasks"]),
 ]
 ORDER = [slug for _, slugs in NAV for slug in slugs]
@@ -271,7 +271,7 @@ def at_prefix(text):
 
 
 def count_tests():
-    sources = [p for d in ["packages/core", "packages/server", "examples", "docs"] for p in (ROOT / d).rglob("*.blood")
+    sources = [p for d in ["packages/core", "packages/server", "packages/settings", "examples", "docs"] for p in (ROOT / d).rglob("*.blood")
                if p.is_file() and ".blood" not in p.parts]  # `.blood` folders are the compiler's cache
     return sum(len(re.findall(r'^test "', p.read_text(), flags=re.M)) for p in sources)
 
