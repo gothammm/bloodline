@@ -182,6 +182,29 @@ bl.auth.oidc(bl.auth.Oidc {
 
 The callback URL is then `/auth/acme/callback`.
 
+## Without Accounts
+
+An application that has accounts and sessions of its own can use only the login at the provider. This part uses no database, no routes and no cookies:
+
+- `bl.auth.begin(config, "google", "/with/google")?` starts a login. The last argument is the path of the callback URL.
+- `bl.auth.login_url(config, login)?` returns the address at the provider to open in the browser.
+- `bl.auth.identify(config, login, state, code)?` takes the two query parameters of the callback and returns a `Person`.
+
+```text
+let login = bl.auth.begin(config, "google", "/with/google")?
+let url = bl.auth.login_url(config, login)?
+// Keep login.key in the browser and open the url. In the handler of the callback:
+let person = bl.auth.identify(config, login, state, code)?
+```
+
+A `Person` has the fields `provider`, `subject`, `name`, `email` and `picture`. `subject` is the id of the person at the provider and never changes. `email` is empty if the provider has not verified the address.
+
+- Only the browser that started the login may have `login.key`. Keep it in an `HttpOnly` cookie or in the session storage of the tab. Without this, somebody can log another person in to their own account.
+- Take `provider` and `callback` from your own code, and not from the request.
+- A `Login` has no expiry of its own. The provider accepts each code once and for a few minutes.
+
+`identify` waits for the provider. It can run in another process than the server, because `Login` and `Person` can be encoded as JSON.
+
 ## SQLite
 
 `sql.sqlite.Open` cannot be held by a worker thread. `bl.db.share` keeps the database open in tasks of its own, and each request reaches it through `bl.db.FromShared`. See [SQLite](database#sqlite) for the options:

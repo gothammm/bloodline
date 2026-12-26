@@ -1,0 +1,37 @@
+/// Only the login at a provider, for an app that has accounts and sessions of its own.
+///
+/// It uses no database and none of the routes. `identify` can run in another process than `begin`.
+namespace bl.auth
+
+/// A login that has started. Whoever has the `key` can finish it, so give it to the browser that
+/// started the login and to nobody else.
+@derive(std.Json, Eq)
+pub struct Login {
+    /// The name of a provider in the configuration, such as `google`.
+    pub provider: str
+    /// The path of the app to which the provider sends the browser back, such as `/with/google`.
+    pub callback: str
+    pub key: str
+}
+
+/// Starts a login. 404 if the provider is not configured.
+pub fn begin(config: Config, provider: str, callback: str) -> Login needs { std.sys.Random } fails { bl.Fail } {
+    let _ = provider_named(config, provider) ?? fail .NotFound
+    Login { provider: provider.clone(), callback: callback.clone(), key: secret()? }
+}
+
+/// The address at the provider to open in the browser. Parameters such as `&prompt=select_account` can be added to it.
+pub fn login_url(config: Config, login: Login) -> str fails { bl.Fail } {
+    let p = provider_named(config, login.provider) ?? fail .NotFound
+    authorize_address(p, "${config.url}${login.callback}", login.key)
+}
+
+/// Asks the provider who has logged in, with the `state` and the `code` that it sent to the callback.
+///
+/// Fails with a 403 if the state belongs to another login, which somebody else may have started, and
+/// if there is no code, because the person cancelled the login.
+pub fn identify(config: Config, login: Login, state: str, code: str) -> Person needs { Providers, bl.Log, std.sys.Clock } fails { bl.Fail } {
+    let p = provider_named(config, login.provider) ?? fail .NotFound
+    if !is_state(login.key, state) || code == "" { fail .Forbidden }
+    ask(p, "${config.url}${login.callback}", code, login.key)?
+}

@@ -28,13 +28,35 @@ pub layer Providers.Live(at_once: u64): Providers needs { std.sys.Net, std.sys.D
     }
 }
 
+/// Where a login at the provider begins.
+priv fn authorize_address(p: Provider, callback: str, key: str) -> str {
+    let challenge = std.enc.base64_str(std.crypto.sha256(derived(key, "verifier")), .UrlNoPad)
+    let pairs: Vec<(str, str)> = [
+        ("client_id", p.client_id.clone())
+        ("redirect_uri", callback.clone())
+        ("response_type", "code")
+        ("scope", p.scopes.clone())
+        ("state", derived(key, "state"))
+        ("code_challenge", challenge)
+        ("code_challenge_method", "S256")
+    ]
+    if p.kind is .Oidc { domain, .. } {
+        pairs.push(("nonce", derived(key, "nonce")))
+        if domain != "" { pairs.push(("hd", domain.clone())) }
+    }
+    "${p.authorize_url}?${query(pairs)}"
+}
+
+/// Whether the provider sent this state back for the login with this key.
+priv fn is_state(key: str, state: str) -> bool { is_secret(key) && std.crypto.ct_eq(state, derived(key, "state")) }
+
 /// Exchanges the code for a person. The access token is dropped at the end.
 ///
 /// Fails with `ServiceUnavailable` if the provider does not answer, and with `BadGateway` if the
 /// answer cannot be trusted. Only the reason is logged, never what was sent or received.
-priv fn ask(config: Config, p: Provider, code: str, key: str) -> Person needs { Providers, bl.Log, std.sys.Clock } fails { bl.Fail } {
+priv fn ask(p: Provider, callback: str, code: str, key: str) -> Person needs { Providers, bl.Log, std.sys.Clock } fails { bl.Fail } {
     let until = std.sys.Clock.now() + BUDGET_MS * 1_000_000
-    let token = call(p, "token", until, token_request(config, p, code, key))?
+    let token = call(p, "token", until, token_request(p, callback, code, key))?
     match p.kind {
         .Oidc { issuers, domain } => {
             let claims = read_claims(token) ?? fail distrust(p, "the answer has no readable id_token")
@@ -68,11 +90,11 @@ priv fn call(p: Provider, what: str, until: u64, move req: http.ClientRequest) -
     fail .BadGateway
 }
 
-priv fn token_request(config: Config, p: Provider, code: str, key: str) -> http.ClientRequest {
+priv fn token_request(p: Provider, callback: str, code: str, key: str) -> http.ClientRequest {
     let form = query([
         ("grant_type", "authorization_code")
         ("code", code.clone())
-        ("redirect_uri", callback_url(config, p.name))
+        ("redirect_uri", callback.clone())
         ("client_id", p.client_id.clone())
         ("client_secret", p.client_secret.expose().to_owned())
         ("code_verifier", derived(key, "verifier"))

@@ -132,6 +132,49 @@ test "any other OpenID Connect provider" {
     }
 }
 
+/// The state and the code that the provider sends back.
+priv fn came_back(url: str, said: str) -> (str, str) {
+    let back = bl.Req.get(callback(bl.Resp.empty(303).with_header("location", url), "any", said))
+    (back.query("state") ?? "", back.query("code") ?? "")
+}
+
+test "an app with accounts of its own uses only the login at the provider" {
+    let config = settings()?
+    provide { std.sys.Random.Live, std.sys.Clock.Live, bl.Log.Off, Pretend } {
+        for provider in ["google", "github"] {
+            let login = bl.auth.begin(config, provider, "/auth/$provider/callback")?
+            let url = bl.auth.login_url(config, login)?
+            assert !url.contains(login.key)
+            let (state, code) = came_back(url, "sub=1&email=ada@example.com")
+            // Another process can ask, with what it got as JSON.
+            let sent = std.json.decode<bl.auth.Login>(std.json.encode(login))?
+            let person = bl.auth.identify(config, sent, state, code)?
+            assert person.provider == provider && person.subject == "1" && person.email == "ada@example.com"
+            assert std.json.decode<bl.auth.Person>(std.json.encode(person))? == person
+
+            let unsure = came_back(url, "sub=1&email=ada@example.com&email_verified=false")
+            assert bl.auth.identify(config, login, state, unsure.1)?.email == ""
+            // A login that somebody else started, or that the person cancelled.
+            let other = bl.auth.begin(config, provider, "/auth/$provider/callback")?
+            assert (try bl.auth.identify(config, other, state, code)) is .Err(.Forbidden)
+            assert (try bl.auth.identify(config, bl.auth.Login { key: "", ..login.clone() }, "", code)) is .Err(.Forbidden)
+            assert (try bl.auth.identify(config, login, state, "")) is .Err(.Forbidden)
+            // The code of another login, even with the right state.
+            let theirs = came_back(bl.auth.login_url(config, other)?, "sub=1")
+            assert (try bl.auth.identify(config, login, state, theirs.1)) is .Err(.BadGateway)
+        }
+        let elsewhere = bl.auth.begin(config, "google", "/with/google")?
+        let url = bl.auth.login_url(config, elsewhere)?
+        assert url.contains("&redirect_uri=https%3A%2F%2Fapp.example.com%2Fwith%2Fgoogle&")
+        // The pretend Google knows only the usual address.
+        let (state, code) = came_back(url, "sub=1")
+        assert (try bl.auth.identify(config, elsewhere, state, code)) is .Err(.BadGateway)
+        assert (try bl.auth.begin(config, "acme", "/with/acme")) is .Err(.NotFound)
+        assert (try bl.auth.login_url(config, bl.auth.Login { provider: "acme", ..elsewhere.clone() })) is .Err(.NotFound)
+        assert (try bl.auth.identify(config, bl.auth.Login { provider: "acme", ..elsewhere.clone() }, state, code)) is .Err(.NotFound)
+    }
+}
+
 test "a mistake in the settings is found at startup" {
     let good = bl.auth.google("id", std.Redacted.new("secret"))
     for url in ["", "app.example.com", "http://app.example.com", "http://localhost.evil.example", "http://localhost@evil.example", "https://", "https://a.example/app", "https://a.example?x", "https://A.example", "ftp://a.example"] {

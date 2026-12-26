@@ -52,21 +52,7 @@ priv fn or_page(config: Config, p: Provider, move result: Result<bl.Resp, bl.Fai
 /// Sends the browser to the provider. `user_id` is empty for a login.
 priv fn start(config: Config, p: Provider, return_to: str, user_id: str) -> bl.Resp needs { sql.Db, std.sys.Clock, std.sys.Random } fails { bl.Fail } {
     let key = start_attempt(p.name, return_to, user_id)?
-    let challenge = std.enc.base64_str(std.crypto.sha256(derived(key, "verifier")), .UrlNoPad)
-    let pairs: Vec<(str, str)> = [
-        ("client_id", p.client_id.clone())
-        ("redirect_uri", callback_url(config, p.name))
-        ("response_type", "code")
-        ("scope", p.scopes.clone())
-        ("state", derived(key, "state"))
-        ("code_challenge", challenge)
-        ("code_challenge_method", "S256")
-    ]
-    if p.kind is .Oidc { domain, .. } {
-        pairs.push(("nonce", derived(key, "nonce")))
-        if domain != "" { pairs.push(("hd", domain.clone())) }
-    }
-    set_cookie(redirect("${p.authorize_url}?${query(pairs)}"), config, attempt_cookie(config), key, ATTEMPT_S)
+    set_cookie(redirect(authorize_address(p, callback_url(config, p.name), key)), config, attempt_cookie(config), key, ATTEMPT_S)
 }
 
 priv fn expired(config: Config) -> bl.Resp {
@@ -78,7 +64,7 @@ priv fn come_back(config: Config, p: Provider, req: bl.Req) -> bl.Resp needs { U
     let key = req.cookie(attempt_cookie(config)) ?? ""
     // Without the cookie, somebody else started this login and sent the address on: whoever opens it
     // would be logged in as them. A wrong state must not end the login that is really in progress.
-    if !is_secret(key) || !std.crypto.ct_eq(req.query("state") ?? "", derived(key, "state")) { return expired(config) }
+    if !is_state(key, req.query("state") ?? "") { return expired(config) }
     // From here on the attempt is over, whatever comes of it.
     set_cookie(or_page(config, p, try finish(config, p, req, key)), config, attempt_cookie(config), "", 0)
 }
@@ -91,7 +77,7 @@ priv fn finish(config: Config, p: Provider, req: bl.Req, key: str) -> bl.Resp ne
     if code == "" {
         return problem(config, 400, "You are not logged in", "The login at ${bl.escape_html(p.label)} was cancelled.")
     }
-    let person = ask(config, p, code, key)?
+    let person = ask(p, callback_url(config, p.name), code, key)?
     if a.user_id != "" { return finish_connect(config, p, req, a, person)? }
 
     match account(person)? {
