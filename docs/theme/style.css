@@ -72,9 +72,10 @@ h1 { margin: 0; font-size: 2.375rem; line-height: 1.15; font-weight: 700; letter
 main h2 { margin: 3.25rem 0 0.75rem; font-size: 1.5rem; line-height: 1.25; font-weight: 650; letter-spacing: -0.01em; text-wrap: balance; }
 main h2 a { color: inherit; text-decoration: none; }
 main h2 a:hover { text-decoration: underline; }
-main p, main ul { max-width: 41rem; margin: 0 0 1.1rem; text-wrap: pretty; }
+main h3 { margin: 2.25rem 0 0.5rem; font-size: 1.125rem; line-height: 1.35; font-weight: 650; text-wrap: balance; }
+main p, main ul, main > ol { max-width: 41rem; margin: 0 0 1.1rem; text-wrap: pretty; }
 main .lead { margin: 0.75rem 0 2.25rem; font-size: 1.25rem; line-height: 1.5; color: var(--soft); }
-main ul { padding-left: 1.25rem; }
+main ul, main > ol { padding-left: 1.25rem; }
 main li { margin: 0.4rem 0; }
 main li::marker { color: var(--soft); }
 code { font-family: var(--mono); font-size: 0.875em; }

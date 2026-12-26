@@ -1,14 +1,14 @@
 title: Getting started
-lead: Install Blood, write a one-file app, run it and test it.
+lead: Install the toolchain, then create, run and test a Bloodline application.
 
-## Install Blood
+## Requirements
 
-You need one of these:
+- Blood 0.0.23, the version Bloodline is built and tested with
+- macOS 15 or later on Apple silicon with the Xcode Command Line Tools, or Linux with glibc 2.27 and Clang 16 or later
 
-- a Mac with Apple silicon, macOS 15 or later, and the Xcode Command Line Tools
-- Linux with glibc 2.27 or later, and Clang 16 or later
+## Installing Blood
 
-Bloodline is built and tested on Blood 0.0.23. Install that version with the script from the [Blood repository](https://github.com/anomalyco/blood). It checks the download against its published checksum:
+Use the installer from the [Blood repository](https://github.com/anomalyco/blood), which verifies the download against its published checksum:
 
 ```sh
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
@@ -17,26 +17,26 @@ export PATH="$HOME/.blood/bin:$PATH"
 blood --version
 ```
 
-The last line prints a version that starts with `blood 0.0.23`. Add the `export` line to your shell profile to keep it.
+The last line prints a version that starts with `blood 0.0.23`. Add the `export` line to your shell profile to make it permanent.
 
-On macOS 27, Blood 0.0.23 cannot read the newest SDK, and a build stops with `ld: tapi error: malformed file`. List the SDKs you have, and point Blood at one for macOS 26:
+### macOS 27
+
+Blood 0.0.23 cannot link against the macOS 27 SDK, and builds fail with `ld: tapi error: malformed file`. List the installed SDKs and select one for macOS 26:
 
 ```sh
 ls /Library/Developer/CommandLineTools/SDKs
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
 ```
 
-## Set up the project
+## Creating a Project
 
-Make a folder for the project:
+Create a directory with two files, `package.blood` and `hello.blood`:
 
 ```sh
 mkdir hello && cd hello
 ```
 
-You will write two files in it, `package.blood` and `hello.blood`.
-
-The manifest names your app, the function that starts it, and what it depends on. Bloodline is two packages: `bl` is the framework, and `bl.server` runs an app over HTTP. Blood downloads both from GitHub:
+`package.blood` is the manifest. It defines the entry point and the dependencies of your application. Bloodline consists of two packages, which Blood downloads from GitHub: `bl` is the framework, and `bl.server` serves an application over HTTP.
 
 ```text hello/package.blood
 Package {
@@ -81,38 +81,36 @@ Package {
 }
 ```
 
-`caps` lists what each package may use, such as the clock, files and sockets. The grants do the same for the packages behind Blood's HTTP server. Blood refuses to build without them.
+`caps` declares the capabilities each package can use, such as the clock, the file system or the network. `grants` does the same for the transitive dependencies of Blood's HTTP server. The build fails if one of them is missing.
 
-## Write the app
+## Writing the Application
 
-Put this in `hello/hello.blood`:
+Add this code to `hello.blood`:
 
 ```blood hello
 ```
 
-Reading from the top:
+- `App` implements `bl.Web`, the service that every Bloodline application provides.
+- `access_log` logs each request, and `recover` converts a failure to a response. Both are [layers](layers).
+- `handle` is the [handler](handlers). It returns a `Resp` or fails with a `bl.Fail`.
+- `main` provides the log and the application, and starts the server. `std.sys.Host` gives access to the actual disk, clock and network.
 
-- `App` is a layer for `bl.Web`, the one service an application implements.
-- `access_log` writes a line for each request. `recover` turns a failure into a response.
-- `handle` does the work. It returns a `Resp`, or fails with a `bl.Fail`.
-- `main` provides the log and the app, and starts the server. `std.sys.Host` stands for the real disk, clock and network.
+## Running the Application
 
-## Run it
-
-From the `hello` folder, download the packages Bloodline needs and start the app:
+Resolve the dependencies and start the application from the `hello` directory:
 
 ```sh
 blood pkg lock
 blood run
 ```
 
-The first build takes the longest. When the app is ready it prints:
+The first build also compiles the dependencies, so it takes longer than later ones. The server is ready when it logs its address:
 
 ```text
 listening on http://127.0.0.1:8080
 ```
 
-Ask it for a greeting from a second terminal:
+Send a request from a second terminal:
 
 ```sh
 curl 'http://127.0.0.1:8080/?name=Ada'
@@ -122,14 +120,16 @@ curl 'http://127.0.0.1:8080/?name=Ada'
 Hello, Ada!
 ```
 
-Press Ctrl-C to stop. The server finishes the requests it is working on first.
+Press Ctrl-C to stop the server. It finishes the requests in flight before it exits.
 
-## Test it
+## Testing the Application
 
-Tests can live beside the code. Add this one to the end of `hello.blood`. It swaps the log for a silent one and calls the app directly:
+Tests can be in the same file as the code. Add this one to the end of `hello.blood`. It disables the log and calls the application directly, without a server:
 
 ```blood hello-test
 ```
+
+Run the tests of the package:
 
 ```sh
 blood test hello
@@ -139,17 +139,18 @@ blood test hello
 ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
 ```
 
-Before you commit, build the app as well:
+`blood test` only checks code that a test reaches, so it can miss an error in `main`. Check and build the application as well, for example in CI:
 
 ```sh
 blood check
 blood build hello.main -o hello
 ```
 
-`blood test` only checks code that a test reaches, so it can miss a mistake in `main`. A few mistakes in `main` only show when you build.
+Some errors are only reported by `blood build`.
 
-## Next
+## Next Steps
 
-- [Routing](routing) for more than one path
-- [Handlers](handlers) for JSON and failures
-- [The tasks app](tasks) for a complete example with a database
+- [Routing](routing): map several paths to handlers
+- [Handlers](handlers): work with JSON and failures
+- [JSON APIs](api): derive an API from an annotated service
+- [Tasks example](tasks): a complete application with a database

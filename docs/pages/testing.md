@@ -1,44 +1,50 @@
 title: Testing
-lead: No sockets, no disk, no waiting. Replace the world, call the app, check the response.
+lead: Test your application in memory, by replacing the disk, the clock and the network.
 
-## Test the whole app
+A Bloodline application is a function from `bl.Req` to `bl.Resp`, so a test can call it directly. Everything else it depends on is a service, and a test provides its own implementation of each. No server is started, and no mocking library is needed.
 
-`bl.Web.respond` runs a request through every layer:
+## Testing the Application
+
+Provide your application and call `bl.Web.respond`. The request passes through all of your layers:
 
 ```blood hello-test
 ```
 
-Build requests with `Req.get`, `Req.post` and `Req.delete`, or `Req.new("PATCH", "/tasks/1")` for any other method. Add headers with `with_header`. For full control, write a struct literal: `bl.Req { params: [("id", "7")], ..bl.Req.get("/") }`.
+Create requests with `Req.get`, `Req.post` or `Req.delete`, and with `Req.new("PATCH", "/tasks/1")` for other methods. Add headers with `with_header`. To set any other field, use a struct literal:
 
-## Replace the disk
+```text
+bl.Req { params: [("id", "7")], ..bl.Req.get("/") }
+```
 
-`std.sys.MemFs` is an empty in-memory file system that lasts for the block. This sample calls a handler directly, and `bl.recover` turns its result into a response:
+## Testing a Handler
+
+To call a handler without the rest of the application, pass its result to `bl.recover`, which returns a response in both cases. This test also provides `std.sys.MemFs`, an in-memory file system that starts out empty:
 
 ```blood memfs
 ```
 
-## Replace the clock
+## Controlling Time
 
-`std.sys.Clock.Test` is a clock that only moves when the test moves it. Tests that use `bl.Sessions.File` need it, because a session file records when it was saved.
+`std.sys.Clock.Test` is a clock that only advances when the test tells it to. Use it for code that reads the time, such as `bl.Sessions.File`.
 
-Under `std.tasks.Tasks.Deterministic`, sleeps take no real time. A supervisor that would wait between runs finishes at once:
+`std.tasks.Tasks.Deterministic` runs tasks in virtual time, in which sleeping returns immediately. This test covers a [supervisor](operations#supervising-background-jobs) with delays between its runs, but does not wait for them:
 
 ```blood virtual-time
 ```
 
-## Replace chance
+## Deterministic Ids
 
-`std.sys.Random.Fixed` makes session and trace ids the same on every run.
+Provide `std.sys.Random.Fixed` to generate the same session and trace ids on every run.
 
-## Replace the log
+## Testing Log Output
 
-`bl.Log.Off` drops every line. To check what was logged, provide `std.sys.MemFs` and `bl.Log.File`, and read `bloodline.log`.
+`bl.Log.Off` discards all output. To check what was logged, provide `std.sys.MemFs` together with `bl.Log.File`, and read `bloodline.log`.
 
-## Make sure a test can fail
+## Avoiding Tests That Always Pass
 
-A `let ... else { return }` ends a test early, and a test that ends early passes. Assert the shape of the result instead:
+A test that returns early passes. Be careful with `let ... else { return }`, and assert the result instead:
 
 ```text
-let .Found(hit) = result else { return }     // a wrong result passes
-assert result is .Ok(_)                      // a wrong result fails
+let .Found(hit) = result else { return }     // passes if the result is wrong
+assert result is .Ok(_)                      // fails if the result is wrong
 ```

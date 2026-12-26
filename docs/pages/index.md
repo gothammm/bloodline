@@ -1,44 +1,44 @@
 title: Bloodline
-lead: A small web framework for the Blood language. Handlers return a response or fail. Layers wrap them.
+lead: A web framework for the Blood language, with typed failures, composable layers and tests that run without a server.
 
 ```blood hello
 ```
 
-This is a whole app. It answers `http://127.0.0.1:8080/?name=Ada` with `Hello, Ada!`. [Getting started](start) shows how to set it up and run it.
+This is a complete application. It answers `http://127.0.0.1:8080/?name=Ada` with `Hello, Ada!`. Follow [Getting started](start) to run it yourself.
 
-## One request, there and back
+## Request Lifecycle
 
-A request passes through the layers you list and reaches your handler, and the response returns the same way. The order is the nesting in your code. This is the order in the [full stack](layers#a-full-stack):
+A request passes through your layers from the outside in, reaches the handler, and the response travels back through the same layers. The nesting in your code is the order of execution. This is what the [recommended stack](layers#recommended-stack) does:
 
 <figure class="flow">
 <div class="flow-head"><span>Request</span><span>Response</span></div>
 <ol>
-<li><b>trace</b><span>gives the request an id</span><span>sends the id back</span></li>
-<li><b>access_log</b><span></span><span>writes one line with the final status</span></li>
-<li><b>secure_headers</b><span></span><span>adds browser protections</span></li>
-<li><b>sessions</b><span>loads the session behind the cookie</span><span></span></li>
-<li><b>recover</b><span></span><span>turns a failure into its response</span></li>
+<li><b>trace</b><span>assigns a trace id</span><span>returns it in a header</span></li>
+<li><b>access_log</b><span></span><span>logs the final status</span></li>
+<li><b>secure_headers</b><span></span><span>adds security headers</span></li>
+<li><b>sessions</b><span>loads the session of the cookie</span><span></span></li>
+<li><b>recover</b><span></span><span>converts a failure to a response</span></li>
 </ol>
 <p class="flow-turn"><b>your handler</b> returns a <code>Resp</code>, or fails</p>
 </figure>
 
-## Three ideas
+## Core Concepts
 
-**[Handlers](handlers)** take a `Req` and return a `Resp`. When something is wrong they write `fail .NotFound`, and that failure has one status and one JSON body everywhere.
+**[Handlers](handlers)** take a `Req` and return a `Resp`. Errors are values: `fail .NotFound` ends the handler and maps to one status code and one JSON body, everywhere in your application.
 
-**[Guards](layers#guards)** are plain calls at the top of a route: `bl.require_csrf(req)?`. A protected route reads as a list of its requirements.
+**[Layers](layers)** wrap the rest of the request, to add behavior such as logging or sessions. A layer always returns a response, so any layer can wrap any other.
 
-**[Layers](layers)** wrap the rest of the request. They always produce a response, so any layer can go around any other.
+**[Guards](layers#guards)** are function calls that return or fail, such as `bl.require_csrf(req)?`. The requirements of a route are visible in its first lines.
 
-Building a JSON API? [Annotate a service](api), and its routes, decoding and TypeScript client follow from one definition.
+For JSON APIs, [annotate a service](api) and Bloodline derives the routes, the decoding and a TypeScript client from its definition.
 
-## Tests without a server
+## Testing Without a Server
 
-In Blood, the disk, the clock and the network are services that a test can replace. A Bloodline app is one function from request to response, so its tests need no sockets, no disk and no waiting.
+Blood models the disk, the clock and the network as services that a test can replace. Because a Bloodline application is a function from request to response, its tests call it directly, without sockets or delays:
 
 ```blood hello-test
 ```
 
-## Before you use it
+## Project Status
 
-Blood is pre-alpha, and so is Bloodline. Both will change without a compatibility promise. Read [what it does not do yet](limits) before you build on it.
+Blood is pre-alpha, and so is Bloodline. APIs change between versions without a compatibility guarantee. Read the [limitations](limits) before you build on it.

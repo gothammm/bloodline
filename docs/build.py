@@ -151,7 +151,7 @@ def cells(row):
 
 
 def render(text):
-    lines, out, toc, i = text.splitlines(), [], [], 0
+    lines, out, toc, anchors, i = text.splitlines(), [], [], [], 0
     while i < len(lines):
         line = lines[i]
         if not line.strip():
@@ -164,6 +164,11 @@ def render(text):
             title, anchor = line[3:], slugify(line[3:])
             toc.append((anchor, title))
             out.append(f'<h2 id="{anchor}"><a href="#{anchor}">{inline(title)}</a></h2>')
+            i += 1
+        elif line.startswith("### "):
+            title = line[4:]
+            out.append(f'<h3 id="{slugify(title)}">{inline(title)}</h3>')
+            anchors.append(slugify(title))
             i += 1
         elif line.startswith("|"):
             rows = []
@@ -179,6 +184,14 @@ def render(text):
                 items.append(f"<li>{inline(lines[i][2:])}</li>")
                 i += 1
             out.append(f"<ul>{''.join(items)}</ul>")
+        elif line.startswith("1. "):
+            items = []
+            while i < len(lines) and re.match(r"\d+\. ", lines[i]):
+                items.append(f"<li>{inline(lines[i].partition(' ')[2])}</li>")
+                i += 1
+            out.append(f"<ol>{''.join(items)}</ol>")
+        elif re.match(r"#|\* |\d+\. |\s", line):
+            sys.exit(f"no support for this line in a page: {line!r}")
         elif line.startswith("> "):
             out.append(f'<p class="note">{inline(line[2:])}</p>')
             i += 1
@@ -189,7 +202,7 @@ def render(text):
                 i += 1
             joined = "\n".join(block)
             out.append(joined if joined.startswith("<") else f"<p>{inline(joined)}</p>")
-    return "\n".join(out), toc
+    return "\n".join(out), toc, anchors
 
 
 # ── pages ──
@@ -210,7 +223,7 @@ def nav(current):
             here = ' aria-current="page"' if slug == current else ""
             items.append(f'<li><a href="/{slug}"{here}>{html.escape(name[0].upper() + name[1:])}</a></li>')
         out.append(f'<p>{group}</p><ul aria-label="{group}">{"".join(items)}</ul>')
-    out.append(f'<h2>Project</h2><ul><li><a href="{REPO}">Source on GitHub</a></li></ul>')
+    out.append(f'<p>Project</p><ul aria-label="Project"><li><a href="{REPO}">Source on GitHub</a></li></ul>')
     return "".join(out)
 
 
@@ -285,8 +298,8 @@ def main():
             title, lead, source = "Page not found", "There is nothing at this address.", "Go to the [home page](/) or [Getting started](/start)."
         else:
             title, lead, source = load(slug)
-        body, toc = render(source)
-        anchors[slug] = {a for a, _ in toc}
+        body, toc, deeper = render(source)
+        anchors[slug] = {a for a, _ in toc} | set(deeper)
         (SITE / f"{slug}.html").write_text(at_prefix(page(slug, title, lead, body, toc)))
         if slug in ORDER:
             index.append({"t": title, "u": slug, "x": lead})

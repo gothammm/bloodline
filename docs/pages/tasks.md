@@ -1,23 +1,25 @@
-title: Example: a tasks app
-lead: SQLite, JSON, sessions and CSRF in four short files.
+title: Example: Tasks
+lead: A complete JSON API with SQLite, sessions and CSRF protection.
 
-## Run it
+This example uses the [router](routing), the full [layer stack](layers#recommended-stack) and [sessions](sessions) in one application. The source is in `examples/tasks`.
 
-The code is in `examples/tasks`. Run it from the top of the repository:
+## Running the Example
+
+Start the application from the root of the repository:
 
 ```sh
 blood run tasks.main
 ```
 
-It listens on port 8080, and creates `tasks.db` and a `sessions` folder where you run it. Leave it running and open a second terminal.
+It listens on port 8080, and creates `tasks.db` and a `sessions` directory in the working directory.
 
-Anyone may read the tasks, but a change needs a session and its CSRF token. This starts a session, keeps its cookie in a file called `jar`, and keeps its token in a variable:
+Reading tasks is public, but changing them requires a session and its CSRF token. In a second terminal, create a session. This command stores the cookie in a file named `jar` and the token in a variable:
 
 ```sh
 token=$(curl -s -c jar -X POST http://127.0.0.1:8080/session | cut -d '"' -f 4)
 ```
 
-The token comes out of a response like this one:
+The token is part of the response:
 
 ```json
 {"csrf_token":"1a6d34a1c94d13b7..."}
@@ -33,7 +35,7 @@ curl -b jar -H "x-csrf-token: $token" -d '{"title":"ship it"}' http://127.0.0.1:
 {"id":1,"title":"ship it","done":false}
 ```
 
-List them all:
+List all tasks:
 
 ```sh
 curl http://127.0.0.1:8080/tasks
@@ -43,45 +45,45 @@ curl http://127.0.0.1:8080/tasks
 [{"id":1,"title":"ship it","done":false}]
 ```
 
-> If creating a task answers `{"error":"forbidden","fields":[]}`, curl did not send the cookie. Update it: curl before 7.79 does not send a `Secure` cookie over plain HTTP.
+> If creating a task returns `{"error":"forbidden","fields":[]}`, check your version of curl. Versions before 7.79 do not send `Secure` cookies over plain HTTP.
 
-## The routes
+## Routes
 
-| Request | What it does | Needs a session |
+| Request | Description | Session required |
 |---|---|---|
-| `GET /tasks` | lists the tasks | no |
-| `GET /tasks/{id}` | shows one | no |
-| `POST /tasks` | creates one | yes |
-| `POST /tasks/{id}/done` | marks one as done | yes |
-| `DELETE /tasks/{id}` | deletes one | yes |
-| `POST /session` | starts a guest session | no |
-| `DELETE /session` | ends the session | yes |
-| `GET /healthz` | answers `ok` | no |
+| `GET /tasks` | returns all tasks | no |
+| `GET /tasks/{id}` | returns one task | no |
+| `POST /tasks` | creates a task | yes |
+| `POST /tasks/{id}/done` | marks a task as done | yes |
+| `DELETE /tasks/{id}` | deletes a task | yes |
+| `POST /session` | creates a guest session | no |
+| `DELETE /session` | destroys the session | yes |
+| `GET /healthz` | returns `ok` | no |
 
-## The store
+## Data Access
 
-Each function runs one SQL statement and turns a database error into a failure with the right status. `AUTOINCREMENT` means a deleted id is never used again.
+Each function runs one SQL statement and maps database errors to a [failure](handlers#failing). `AUTOINCREMENT` ensures that the id of a deleted task is never reused.
 
 ```blood @examples/tasks/store.blood
 ```
 
-## The app
+## Application
 
-Routes, layers and handlers, from top to bottom:
+This file contains the routes, the layers and the handlers:
 
 ```blood @examples/tasks/app.blood
 ```
 
-## The entry point
+## Entry Point
 
-`main` opens the database, runs the migrations and starts the server:
+`main` opens the database, applies the migrations and starts the server:
 
 ```blood @examples/tasks/main.blood
 ```
 
-## The tests
+## Tests
 
-Every test provides `TestWorld`, which replaces the database, the disk, the clock, the random numbers and the log. `sign_in` starts a session and returns its cookie and token. This test checks that both are required:
+All tests provide `TestWorld`, which replaces the database, the disk, the clock, the random number generator and the log. `sign_in` creates a session and returns its cookie and token. This test verifies that a change requires both:
 
 ```text examples/tasks/app_tests.blood
 test "changes without a session or token are refused" {
@@ -95,4 +97,4 @@ test "changes without a session or token are refused" {
 }
 ```
 
-The rest are in `examples/tasks/app_tests.blood`. Run them with `blood test tasks`.
+Run all tests of the example with `blood test tasks`.

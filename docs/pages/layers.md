@@ -1,59 +1,77 @@
 title: Layers and guards
-lead: Layers wrap a request. Guards let it through or stop it.
+lead: Compose cross-cutting behavior around handlers, and protect routes with preconditions.
 
-## A full stack
+A layer is a function that receives the request and a closure, `next`, for the rest of the request. A guard is a function that returns if the request may proceed and fails if it may not. In other frameworks, both are called middleware.
+
+## Recommended Stack
 
 ```blood stack
 ```
 
-Read it from the outside in. A request travels down the nesting and its response travels back up, so an outer layer sees what the inner ones produced. Three placements matter:
+The outermost layer sees the request first and the response last. The order matters in three places:
 
-- `recover` goes innermost. Everything outside it then sees the real status, which is why the log can show a 404.
-- `trace` goes outermost, so the log line can carry the trace id.
-- `sessions` goes outside every handler and guard that uses a session.
+- `recover` is the innermost layer, so that all others see the final status code instead of a failure. Without that, the access log could not record a `404`.
+- `trace` is the outermost layer, so that the access log can include the trace id.
+- `sessions` surrounds every handler and guard that uses a session.
 
-| Layer | What it does | Needs |
-|---|---|---|
-| `trace` | keeps the incoming `x-trace-id` or creates one, and sends it back | `std.sys.Random` |
-| `access_log` | writes `GET /tasks -> 200 trace=...` | `bl.Log` |
-| `secure_headers` | adds the four headers below, unless the handler set its own | |
-| `sessions` | loads the session behind the cookie | `bl.Sessions` |
-| `recover` | turns a failure into its response | |
+> `recover` converts failures, not traps. A trap terminates the process. Run [multiple processes](processes) to isolate them.
 
-The last column is what the app must `provide`. An incoming trace id is kept if it is 1 to 64 letters, digits, `-` or `_`. Without `trace` outside it, `access_log` leaves out the `trace=` part.
+## Built-in Layers
 
-| Header from `secure_headers` | Value |
+Some layers need a service, which your application has to `provide`.
+
+### trace
+
+Assigns a trace id to the request and returns it in the `x-trace-id` header. If the request already has a valid id of 1 to 64 letters, digits, `-` or `_`, the layer keeps it. Needs `std.sys.Random`.
+
+### access_log
+
+Writes one line per request to `bl.Log`, such as `GET /tasks -> 200 trace=4f2a`. The trace id is only included when `trace` is further out. Needs `bl.Log`.
+
+### secure_headers
+
+Adds these headers, unless the handler has already set them:
+
+| Header | Value |
 |---|---|
 | `x-content-type-options` | `nosniff` |
 | `x-frame-options` | `DENY` |
 | `referrer-policy` | `no-referrer` |
 | `content-security-policy` | `default-src 'self'` |
 
-> `recover` handles failures, not traps. A trap, such as an array index out of bounds, ends the whole server. See [Limits](limits).
+### sessions
 
-## Write a layer
+Loads the [session](sessions) that the cookie refers to. Needs `bl.Sessions`.
 
-A layer is a function that takes the rest of the request as a closure. Call `next`, and change what goes in or what comes out:
+### recover
+
+Converts a `bl.Fail` to its [JSON response](handlers#failing).
+
+## Writing a Layer
+
+Call `next` with the request and return a response. You can change the request before the call and the response after it, or skip the call altogether:
 
 ```blood own-layer
 ```
 
-To change the request, pass a copy: `next(Req { trace_id, ..req.clone() })`. The `..` keeps every other field, including ones added later.
+Requests are immutable. To modify one, pass an updated copy, such as `next(Req { trace_id, ..req.clone() })`.
 
 ## Guards
 
-A guard is a function that returns or fails. Call it with `?` before the work it protects:
+Call a guard with `?` at the top of a handler or a route. If it fails, the code below does not run:
 
 ```blood guarded
 ```
 
-| Guard | Fails with |
-|---|---|
-| `limit_body(req, bytes)?` | 413 when the body is larger; the server itself stops at [1 MiB](operations#server-limits) |
-| `require_session(req)?` | 401 without a session; returns the session |
-| `require_csrf(req)?` | 403 when a changing request has no session, or lacks its [token](sessions#csrf) |
+Bloodline includes three guards:
 
-## Write a guard
+- `limit_body(req, bytes)?` fails with a `413` if the body is larger. The server enforces its own [limit](operations#server-limits) of 1 MiB before that.
+- `require_session(req)?` returns the session, or fails with a `401`.
+- `require_csrf(req)?` fails with a `403` if a request that changes data has no session or no valid [CSRF token](sessions#csrf-protection).
+
+## Writing a Guard
+
+A guard is any function that can fail with a `bl.Fail`. It can also return a value for the handler to use:
 
 ```blood own-guard
 ```

@@ -1,68 +1,71 @@
 title: JSON APIs
-lead: Describe an endpoint once with an annotation. The route, the decoding and the clients follow from it.
+lead: Define endpoints as an annotated service, and derive the routes, the decoding and typed clients from it.
 
-This is the recommended way to build a JSON API. The annotations come from Blood's `http` package, and Bloodline runs them inside its layers and guards.
+This is the recommended way to build a JSON API with Bloodline. You declare a Blood service with one annotated function per endpoint. The annotations come from Blood's `http` package, and Bloodline runs the endpoints inside your [layers and guards](layers).
 
-## Describe the service
+## Defining a Service
 
 ```blood api-service
 ```
 
-Each function is one endpoint:
+Each argument is decoded from the request, based on its name and type:
 
-- A parameter named in the path is read from the path.
-- A plain parameter that is not in the path, such as `limit`, is read from the query. An `Option` may be left out.
-- A `std.Json` type is read from the body.
-- The return value is sent as JSON.
+- **Path**: the argument is named in the path, such as `{id}`.
+- **Query**: any other plain value, such as `limit`. An `Option` is optional.
+- **Body**: a type that derives `std.Json`.
 
-## Implement it
+The return value is encoded as JSON.
 
-The implementation is ordinary code. It gets typed values and returns typed values:
+## Implementing the Service
+
+The implementation is a layer that only deals with typed values:
 
 ```blood api-live
 ```
 
-`bl.server.refuse` fails with any [Bloodline failure](handlers#fail).
+Use `bl.server.refuse` to respond with any [failure](handlers#failing), such as a `404`.
 
-## Put it in an app
+## Serving the API
 
-`bl.server.Api.respond` hands a request to the annotated service. Call it after your guards:
+`bl.server.Api.respond` dispatches a request to the service. Call it from your application, after the guards:
 
 ```blood api-app
 ```
 
-`main` provides four more layers: your implementation, the `App` that the annotation generated, `Api.Live`, and your own app.
+In `main`, provide the implementation, the generated `App`, `bl.server.Api.Live` and your application:
 
 ```blood api-main
 ```
 
-`Api.Live` builds the route table once at startup. Two routes that clash stop the program there, not on a request.
+`Api.Live` compiles the route table at startup. If two routes conflict, the application does not start.
 
-## What a caller sees
+## Error Responses
+
+Invalid requests are rejected before they reach your implementation, with the same JSON structure as every other [failure](handlers#failing):
 
 | Request | Response |
 |---|---|
-| A path no annotation names | 404 |
-| A path parameter of the wrong type, such as `/tasks/abc` | 404 |
-| The wrong method | 405 with an `Allow` header |
-| A body field that is missing or has the wrong type | 422 that names the field |
+| Unknown path | `404` |
+| Path argument of the wrong type, such as `/tasks/abc` | `404` |
+| Unsupported method | `405` with an `Allow` header |
+| Missing body field, or one of the wrong type | `422` that names the field |
 
-Errors have the same JSON body as everywhere else in Bloodline.
+## Testing the API
 
-## Test it
+Tests go through the application, so they cover layers, guards, decoding and the implementation together:
 
 ```blood api-test
 ```
 
-## Generate a TypeScript client
+## Generating Clients
 
-The same definition gives the frontend its [hooks](typescript):
+The service definition is also the source for [TanStack Query hooks](typescript) in TypeScript:
 
 ```blood api-ts
 ```
 
-The annotation also generates a typed Blood client, `TasksApi.Http.Client`, for calling the service from another Blood program.
+To call the service from another Blood program, use the generated `TasksApi.Http.Client`.
 
-## When to use the router instead
+## Combining With the Router
 
-Use [the enum router](routing) for pages, files, redirects and cookies, where a handler needs the whole request or controls the whole response. One app can use both: resolve your own routes first, and pass the rest to `Api.respond`.
+Pages, files, redirects and cookies need control over the whole response, which annotated endpoints do not offer. Handle those with the [router](routing) first, and pass everything else to `Api.respond`.

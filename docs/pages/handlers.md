@@ -1,41 +1,52 @@
 title: Handlers
-lead: A handler takes a request and returns a response, or fails.
+lead: Read the request, return a response, or fail with a typed error.
 
-## JSON in, JSON out
+A handler is a function that takes a `bl.Req` and returns a `bl.Resp`. It can also `fail` with a `bl.Fail`, which the [`recover`](layers#recommended-stack) layer converts to a JSON error response.
 
-Derive `std.Json` on your types. `req.json` decodes the body, and a body that does not fit the type is a 400. The request's `Content-Type` is not checked.
+## Handling JSON
+
+Derive `std.Json` for your types. `req.json` decodes the body, and `Resp.json` encodes the response:
 
 ```blood json
 ```
 
-## Read the request
+A body that cannot be decoded to the type is a `400`. The `Content-Type` of the request is not checked.
 
-| Call | Gives |
+## Reading the Request
+
+| | Returns |
 |---|---|
-| `req.method`, `req.body` | the text as sent |
-| `req.path` | the path as sent, not decoded and without the query |
-| `req.query("page")` | `Option<str>`, decoded; the first if the name repeats |
-| `req.header("accept")` | `Option<str>`; the first if the name repeats; names ignore case |
+| `req.method`, `req.path`, `req.body` | the value as sent; the path is not decoded and excludes the query |
+| `req.query("page")` | `Option<str>`, decoded |
+| `req.header("accept")` | `Option<str>`, with a case-insensitive name |
 | `req.cookie("theme")` | `Option<str>` |
-| `req.json<T>()?` | a `T`, or a 400 |
-| `req.param("id")` | see [Routing](routing#parameters) |
+| `req.param("id")` | `Option<str>`, see [Path Parameters](routing#path-parameters) |
+| `req.json<T>()?` | `T`, or a `400` |
 
-## Build the response
+If a query parameter or header occurs more than once, you get the first value.
 
-| Call | Content type |
-|---|---|
-| `Resp.text(200, body)` | `text/plain; charset=utf-8` |
-| `Resp.html(200, body)` | `text/html; charset=utf-8` |
-| `Resp.json(200, value)` | `application/json` |
-| `Resp.empty(204)` | not set |
+## Building a Response
 
-`with_header` replaces a header. `with_added_header` adds another with the same name, which `Set-Cookie` needs. `with_default_header` sets a header only if it is missing.
+Each constructor sets the matching `Content-Type`:
 
-The server drops a header whose value contains a line break, so text from a user cannot add headers of its own.
+- `Resp.text(200, body)` sends `text/plain; charset=utf-8`.
+- `Resp.html(200, body)` sends `text/html; charset=utf-8`.
+- `Resp.json(200, value)` sends `application/json`.
+- `Resp.empty(204)` sends no body and no content type.
 
-## Fail
+### Headers
 
-Write `fail .NotFound` anywhere in a handler. The [`recover`](layers#a-full-stack) layer turns the failure into a response. Every failure has one status and the same shape of body:
+There are three functions to set a header, which differ in how they treat an existing one:
+
+- `with_header` replaces it.
+- `with_added_header` keeps it and adds another, as `Set-Cookie` requires.
+- `with_default_header` keeps it and does nothing.
+
+> The server drops headers whose value contains a line break. User input in a header value therefore cannot inject additional headers.
+
+## Failing
+
+Use `fail` to end the handler with an error. This works at any depth, as long as each function in between declares `fails { bl.Fail }`. Every failure has a fixed status code and the same JSON structure:
 
 ```json
 {
@@ -46,17 +57,19 @@ Write `fail .NotFound` anywhere in a handler. The [`recover`](layers#a-full-stac
 }
 ```
 
+`fields` is empty for all failures except `Validation`. These are the available failures:
+
 | Failure | Status | `error` |
 |---|---|---|
 | `BadRequest` | 400 | `bad_request` |
 | `Unauthorized` | 401 | `unauthorized` |
 | `Forbidden` | 403 | `forbidden` |
 | `NotFound` | 404 | `not_found` |
-| `MethodNotAllowed(allow)` | 405 | `method_not_allowed` |
+| `MethodNotAllowed(allow)` | 405, with `Allow` | `method_not_allowed` |
 | `Conflict` | 409 | `conflict` |
 | `PayloadTooLarge` | 413 | `payload_too_large` |
 | `UnsupportedMediaType` | 415 | `unsupported_media_type` |
-| `RangeNotSatisfiable(size)` | 416 | `range_not_satisfiable` |
+| `RangeNotSatisfiable(size)` | 416, with `Content-Range` | `range_not_satisfiable` |
 | `Validation(fields)` | 422 | `validation` |
 | `TooManyRequests` | 429 | `too_many_requests` |
 | `Internal` | 500 | `internal` |
@@ -65,18 +78,16 @@ Write `fail .NotFound` anywhere in a handler. The [`recover`](layers#a-full-stac
 | `ServiceUnavailable` | 503 | `service_unavailable` |
 | `GatewayTimeout` | 504 | `gateway_timeout` |
 
-`fields` is an empty list for everything except `Validation`. A 405 also sends `Allow`, and a 416 sends `Content-Range`.
+## Validating Input
 
-## Report several problems at once
-
-`bl.invalid` reports one field. For a form, collect all the problems and fail once:
+`bl.invalid` fails with a `422` for a single field. To report every problem in one response, collect them and fail once:
 
 ```blood many-errors
 ```
 
-## Use your own errors
+## Mapping Domain Errors
 
-Code behind a handler should not know about HTTP. Give it its own error type, and choose the status where the two meet:
+Keep HTTP out of your domain code by giving it an error type of its own. Map that type to a `bl.Fail` in the handler:
 
 ```blood own-errors
 ```

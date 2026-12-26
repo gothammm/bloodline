@@ -1,16 +1,27 @@
 title: Running in production
-lead: Listening, limits, logging, health checks and restarts.
+lead: Configure listening, limits, logging, health checks and supervision.
 
-## Listen
+## Listening
+
+`bl.server.serve` binds to `127.0.0.1`. Use `serve_on` to choose the address:
 
 ```text
-bl.server.serve(8080)?                       // this machine only
-bl.server.serve_on([0, 0, 0, 0], 8080)?      // every interface
+bl.server.serve(8080)?                       // local connections only
+bl.server.serve_on([0, 0, 0, 0], 8080)?      // all interfaces
 ```
 
-On SIGINT (Ctrl-C) or SIGTERM the server stops accepting connections and gives current requests five seconds to finish. Then `serve` returns.
+There are four ways to serve an application:
 
-The server speaks plain HTTP/1.1. Put a proxy such as Caddy in front for HTTPS:
+| | Use it for |
+|---|---|
+| `serve`, `serve_on` | handlers that do not block, with the highest throughput |
+| [`serve_workers_on`](workers) | handlers that wait for a database or another service |
+| [`serve_live_on`](live#serving-live-responses) | server-sent events |
+| [`processes`](processes) | multiple cores and crash isolation, combined with `serve` or `serve_workers_on` |
+
+## HTTPS
+
+The server speaks plain HTTP/1.1. Terminate TLS in a reverse proxy, such as Caddy:
 
 ```text Caddyfile
 tasks.example.com {
@@ -18,39 +29,45 @@ tasks.example.com {
 }
 ```
 
-Blood has its own TLS, but it has not been audited, so Bloodline does not serve with it.
+> Blood has a TLS implementation, but it has not been audited, so Bloodline does not use it to serve requests.
 
-## Server limits
+## Graceful Shutdown
 
-The HTTP server enforces these itself. Bloodline has no setting for them yet.
+On `SIGINT` or `SIGTERM`, the server stops accepting connections and waits up to 5 seconds for the requests in flight. `serve` then returns, and the code after it in `main` can release resources. `serve_live_on` only waits for 1 second, because live responses do not finish by themselves.
 
-| Limit | Value | Past the limit |
+## Server Limits
+
+`serve` and `serve_on` have fixed limits:
+
+| Limit | Value | Response when exceeded |
 |---|---|---|
-| Request body | 1 MiB | 413 |
-| Request line and headers together | 8 KiB | 431, or 414 if the address alone is too long |
-| Number of headers | 32 | 431 |
-| Time for a whole request to arrive | 60 seconds | 408, or the connection closes |
-| Open connections | 10,000 | new ones are closed |
+| Request body | 1 MiB | `413` |
+| Request line and headers combined | 8 KiB | `431`, or `414` if the URL alone is too long |
+| Number of headers | 32 | `431` |
+| Time to receive a request | 60 seconds | `408`, or the connection is closed |
+| Open connections | 10,000 | new connections are closed |
 
-A request refused here never reaches your app. It is not in the access log, and its body is not Bloodline's JSON.
+With `serve_live_on` and `serve_workers_on`, you can configure the body size, the connections and the time without progress through [`bl.server.Limits`](live#serving-live-responses).
 
-A body that is not UTF-8 text is a 400. Your app does not see it either, but Bloodline answers with the usual JSON body and secure headers, and writes a log line that ends in `trace=untraced`. Bytes in a header that are not UTF-8 are replaced with `U+FFFD`, and the request goes on.
+> The server rejects these requests before they reach your application. They are not in the access log, and the response does not have Bloodline's JSON structure.
 
-## Log
+### Invalid UTF-8
 
-The access log, trace spans and the server's `listening on` line all go to `bl.Log`. Provide one layer for it:
+Request bodies have to be valid UTF-8. Any other body is a `400`, which has the usual JSON structure but does not reach your application. It is logged with `trace=untraced`. In headers, invalid bytes are replaced with `U+FFFD`.
 
-| Layer | Writes to |
-|---|---|
-| `bl.Log.Stderr` | standard error, for a process manager to collect |
-| `bl.Log.File` | the end of `bloodline.log`, in the folder the app runs in |
-| `bl.Log.Off` | nowhere |
+## Logging
 
-One call writes one line. Line breaks inside the text become spaces, so a request cannot forge a log entry. A log that cannot be written does not fail the request.
+The access log, spans and server messages are written to `bl.Log`. Provide one of these layers:
 
-## Trace
+- `bl.Log.Stderr` writes to standard error, where your service manager can collect it.
+- `bl.Log.File` appends to `bloodline.log` in the working directory.
+- `bl.Log.Off` discards everything.
 
-`trace` gives each request an id, and `access_log` includes it. When a request splits into several pieces of work, record a span for each:
+Each call writes exactly one line. Line breaks in the message are replaced with spaces, so that user input cannot forge log entries. If writing fails, the request continues without an error.
+
+## Tracing
+
+The [`trace`](layers#trace) layer assigns an id to each request, which also appears in the access log. To trace individual steps of a request, record a span for each:
 
 ```blood spans
 ```
@@ -60,47 +77,53 @@ span trace=4f2a id=1.1 parent=1 name=load tasks
 span trace=4f2a id=1.2 parent=1 name=load user
 ```
 
-## Health
+## Health Checks
 
-`Health` is a value that keeps the state a load balancer asks about. `healthz()` and `readyz()` turn it into responses:
+`bl.Health` tracks the state of your application. Return `healthz()` and `readyz()` from the endpoints that your load balancer checks:
 
-| State | `/healthz` | `/readyz` |
+| State | `healthz()` | `readyz()` |
 |---|---|---|
-| Ready | 200 | 200 |
-| Draining | 200 | 503 |
-| Stopped | 503 | 503 |
+| Ready | `200` | `200` |
+| Draining | `200` | `503` |
+| Stopped | `503` | `503` |
 
-Draining tells the load balancer to stop sending traffic while the last requests finish. `begin` and `end` count the requests in progress:
+In the draining state, the load balancer stops sending new requests while the current ones finish. `begin` and `end` count the requests in flight:
 
 ```blood health
 ```
 
-> The server does not use `Health` for you. Your app calls these functions, and SIGTERM does not change its state.
+> `Health` is not connected to the server. Your application has to call these functions, and a `SIGTERM` does not change the state.
 
-## Supervise
+## Supervising Background Jobs
 
-`supervise` runs a job, and runs it again when it fails, like a supervisor in Erlang/OTP. The wait before the next run doubles with each failure in a row, up to a limit. A clean run resets it.
+`bl.supervise` runs a function and restarts it when it fails, similar to a supervisor in Erlang/OTP:
 
 ```blood supervise
 ```
 
-| Restart | After a failure | After a clean exit |
+### Restart Strategies
+
+| | After a failure | After a successful run |
 |---|---|---|
-| `Permanent` | runs again | runs again |
-| `Transient` | runs again | stops |
+| `Permanent` | restarts | restarts |
+| `Transient` | restarts | stops |
 | `Temporary` | stops | stops |
 
-| `RestartPolicy` field | Default | Meaning |
-|---|---|---|
-| `max_restarts` | 5 | failures in a row to tolerate before giving up |
-| `backoff_ms` | 100 | the first wait; less than 0 counts as 0 |
-| `max_backoff_ms` | 30,000 | the longest wait; more than a day counts as a day |
-| `max_runs` | 0 | stop after this many runs; 0 means no limit |
+### Restart Policy
 
-It returns when the job is over, with the number of runs:
+The delay between runs doubles with each consecutive failure, and is reset by a successful run. `bl.RestartPolicy` has these options:
 
-- `Finished`: the job ended, and its restart rule leaves it
-- `GaveUp`: it failed more than `max_restarts` times in a row
-- `RunLimit`: it reached `max_runs`
+- `max_restarts` is the number of consecutive failures to tolerate. It defaults to `5`.
+- `backoff_ms` is the initial delay. It defaults to `100`.
+- `max_backoff_ms` is the maximum delay, up to one day. It defaults to `30000`.
+- `max_runs` stops the job after this number of runs. It defaults to `0`, which means no limit.
 
-A trap, such as an array index out of bounds, still ends the whole process. Run [multiple processes](processes) for crash isolation, under a service manager such as launchd or systemd.
+### Outcome
+
+`supervise` blocks until the job is over. It returns one of these variants, each with the number of runs:
+
+- `Finished`: the job ended and its strategy does not restart it.
+- `GaveUp`: the job failed more than `max_restarts` times in a row.
+- `RunLimit`: the job reached `max_runs`.
+
+> `supervise` handles failures, not traps. A trap terminates the process. Run [multiple processes](processes) to recover from one.

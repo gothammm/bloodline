@@ -1,39 +1,65 @@
 title: Live updates
-lead: Keep a response open, and send events to everyone who is listening.
+lead: Push events from the server to connected clients with server-sent events.
 
-A handler that returns `bl.Resp.live(topic)` keeps the response open. From then on, `bl.Live.send` reaches everyone with that topic open:
+A handler that returns `bl.Resp.live(topic)` keeps the response open and subscribes it to a topic. `bl.Live.send` then delivers an event to every open response with that topic.
+
+## Quick Start
+
+Return a live response from one route, and send events from any other:
 
 ```blood live
 ```
 
-A browser listens with `EventSource`:
+Receive the events in the browser with `EventSource`:
 
 ```js
 const events = new EventSource("/events")
 events.addEventListener("message", (e) => console.log(e.data))
 ```
 
-## Serve it
+The second argument of `send` is the event name that `addEventListener` refers to. `send` returns the number of listeners it reached.
 
-Live responses need `serve_live_on` instead of `serve`, and a hub that remembers who listens to what:
+## Serving Live Responses
+
+Live responses require `bl.server.serve_live_on`. `http.SseHub.Memory` keeps track of the subscriptions, and `bl.server.Sender` implements `bl.Live` with it:
 
 ```blood live-serve
 ```
 
-`Limits` sets the largest request body, how many connections can be open, how often a quiet response shows a sign of life, how long a request may pause before it is complete, and how much can wait for a slow listener.
+`bl.server.Limits` has these options:
 
-## Limit what one visitor holds open
+| Option | Default | Description |
+|---|---|---|
+| `body` | 1 MiB | maximum size of a request body, in bytes |
+| `connections` | `1000` | maximum number of open connections, including live responses |
+| `heartbeat_ms` | `20000` | idle time after which a heartbeat is sent, to keep proxies from closing the connection |
+| `progress_ms` | `15000` | maximum time without new data while a request is still incomplete |
+| `waiting` | 4 MiB | maximum size of the events that are queued for one listener, in bytes |
 
-Each open response takes one of the connections. `counted_in` counts it in another topic too, so that you can refuse more from the same visitor:
+## Limiting Connections per Visitor
+
+Each live response occupies one of the `connections`. To prevent a single visitor from using all of them, count their responses under a topic of their own with `counted_in`, and check `bl.Live.listeners` first:
 
 ```blood live-limit
 ```
 
-`max_topics_per_conn` has to allow for these topics.
+A response then has two topics, so set `max_topics_per_conn` to at least `2`.
 
-## What to know
+## Handling Missed Events
 
-- Listeners only get what is sent while they are connected. After a break, a browser connects again by itself, but has to ask for what it missed.
-- A listener that is too slow can miss events too. Number your events when that matters, so that it can tell.
-- Listeners live in the memory of one server. Two copies of your app do not reach each other's.
-- In a test, provide `bl.Live.Off`, and check `resp.topic`.
+Events are not stored. A client only receives what is sent while it is connected, and can miss events in two cases:
+
+- **It was disconnected.** `EventSource` reconnects automatically, but does not receive the events sent in the meantime.
+- **It is too slow.** Events can be dropped if the client reads them more slowly than you send them.
+
+If this matters to your application, include a sequence number in each event. A client that detects a gap can then fetch the current state.
+
+## Testing
+
+Provide `bl.Live.Off`, which has no listeners, and check the `topic` of the response, such as `assert resp.topic == "chat"`.
+
+## Limitations
+
+- Subscriptions are kept in the memory of one process. Events do not reach clients that are connected to another one, so run the application as a single process.
+- [Worker threads](workers) do not support live responses.
+- On shutdown, open responses are closed after 1 second.

@@ -1,32 +1,35 @@
 title: Sessions
-lead: Keep people logged in with a random id in a cookie, and the data in a store you choose.
+lead: Authenticate users with server-side sessions, a hardened cookie and CSRF protection.
 
-## Log in and out
+`bl.Sessions` stores a string of your choice, such as a user id, under a random 128-bit session id. The browser only receives the id, in an `HttpOnly` cookie. Sessions expire after 14 days by default.
 
-`Sessions.create` stores some text of yours, here the user's name, under a new random id. `with_session` sends the id as a cookie.
+## Quick Start
+
+Create a session after you have verified the credentials, and destroy it on logout:
 
 ```blood login
 ```
 
-`password_matches` is yours to write. Add the [`sessions` layer](layers#a-full-stack) around your handlers, and `bl.require_session(req)?` gives any of them the current session. Its `data` is the text you stored.
+- `with_session` sets the cookie, and `without_session` removes it.
+- `password_matches` stands for your own verification.
 
-`log_out` destroys the session in the store, and `without_session` tells the browser to forget the cookie.
+Add the [`sessions`](layers#sessions) layer around your handlers to load the session on each request. A handler then calls `bl.require_session(req)?`, which returns the session or fails with a `401`. The string you stored is in its `data` field.
 
-## What the layer checks
+## Cookie Security
 
-The cookie holds only an id: 128 random bits. The `sessions` layer looks it up on every request. An id the store does not know is ignored, so nobody can log in by inventing a cookie.
+The cookie is named `__Host-bl_session` and has the attributes `Path=/; HttpOnly; Secure; SameSite=Lax`:
 
-The cookie is called `__Host-bl_session` and is sent with `Path=/; HttpOnly; Secure; SameSite=Lax`:
+- `HttpOnly` prevents scripts from reading it.
+- `Secure` restricts it to HTTPS.
+- The `__Host-` prefix prevents other subdomains from setting it.
 
-- `HttpOnly` means scripts cannot read it.
-- `Secure` means the browser only sends it over HTTPS.
-- The `__Host-` prefix means another subdomain cannot set it.
+An id that is not in the store is ignored, so a client cannot choose its own session id.
 
-> Use HTTPS to test logins in a browser. Some browsers also accept a `Secure` cookie from `http://localhost`, but not all do. As far as we know, Safari does not. Over plain HTTP on any other address, expect the login not to stick.
+> Use HTTPS when you test a login in the browser. Not every browser accepts `Secure` cookies from `http://localhost`, and none accept them over plain HTTP from another host.
 
-## CSRF
+## CSRF Protection
 
-Another site can make a browser send a request with your cookie, but it cannot read your pages. So each session has a token that your own pages send back in a header:
+Browsers attach the session cookie to requests that other sites trigger. To tell those apart from your own, each session has a CSRF token that only your pages know. Return `bl.csrf_token(session)` to the page, as the login handler above does, and send it back in the `x-csrf-token` header:
 
 ```js
 await fetch("/tasks", {
@@ -36,29 +39,35 @@ await fetch("/tasks", {
 })
 ```
 
-`bl.csrf_token(session)` gives the token, as `log_in` does above. It is derived from the session id, so it stays the same for the whole session.
+Protect routes with `bl.require_csrf(req)?`. For any method except `GET`, `HEAD` and `OPTIONS`, it requires a session and the matching token, and otherwise fails with a `403`.
 
-`bl.require_csrf(req)?` lets `GET`, `HEAD` and `OPTIONS` through, so routes for those must not change anything. Any other method needs a session and that session's token, or it is a 403.
+> `GET`, `HEAD` and `OPTIONS` requests are never checked, so they must not change any state.
 
-## When a session ends
+The token is derived from the session id and remains valid for the lifetime of the session.
 
-With `Sessions.File`, a session lasts 14 days from when it was created or last saved. Using it does not extend it. To keep an active user logged in, call `bl.Sessions.save(session)?`, which starts the 14 days again.
+## Expiration
 
-The file of an ended session is deleted when its cookie is next used. Nothing else cleans up, so the file of a user who never returns stays on disk. Delete files in `sessions/` older than 14 days yourself.
+A session in `Sessions.File` expires 14 days after it was created or last saved. Requests do not extend it. For a sliding expiration, save the session while the user is active:
 
-The cookie has no end date of its own, so a browser may forget it when it closes.
+```text
+bl.Sessions.save(session)?
+```
 
-## Stores
+The cookie itself has no expiration date, so the browser may discard it when it closes.
 
-`Sessions` is a service with four operations:
+> Expired files are only deleted when their cookie is used again. Remove files in `sessions/` that are older than 14 days with a scheduled job.
 
-| Operation | What it does |
-|---|---|
-| `create(data)?` | stores the data under a new id and returns the session |
-| `load(id)` | returns `Option<Session>` |
-| `save(session)?` | replaces the data of a session |
-| `destroy(id)?` | removes a session; an unknown id is not an error |
+## Session Stores
 
-`Sessions.File` keeps one file per session in `sessions/`, under the folder the app runs in. A file is named by a hash of the id, so its name does not reveal the id. The data inside is not encrypted. The layer needs `std.sys.Fs`, `std.sys.Random` and `std.sys.Clock`. All three come with `std.sys.Host`, and [tests](testing) replace them.
+`Sessions.File` keeps each session in a file in `sessions/`, relative to the working directory. The file name is a hash of the session id, so access to the directory listing does not reveal valid ids. The data in the file is not encrypted.
 
-To use a database, write a layer with the same four operations. It then decides when a session ends.
+The layer needs `std.sys.Fs`, `std.sys.Random` and `std.sys.Clock`. `std.sys.Host` provides all three, and [tests](testing) replace them.
+
+To store sessions elsewhere, such as in a database, implement `bl.Sessions` as a layer with these functions:
+
+- `create(data)?` stores the data under a new id and returns the session.
+- `load(id)` returns an `Option<Session>`.
+- `save(session)?` updates the data of a session.
+- `destroy(id)?` deletes a session, and succeeds if the id does not exist.
+
+Your store is then also responsible for expiration.

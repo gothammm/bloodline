@@ -1,29 +1,36 @@
 title: Static files
-lead: Serve pages, scripts, images and fonts with ETags, conditional requests and byte ranges.
+lead: Serve a directory with content types, ETags, conditional requests and byte ranges.
+
+`bl.serve_file` serves a file from a directory. It sets the content type and an `ETag`, and answers conditional and range requests.
 
 ```blood files
 ```
 
-The first argument is the folder, relative to where the app runs. An empty path, or one that ends in `/`, serves the `index.html` there. The path is used as it was sent, without decoding, so a file with a space in its name is not found.
+The first argument is the directory, relative to the working directory. For an empty path or a path that ends in `/`, the function serves `index.html` from that directory. This documentation is served with it.
 
-This site is served with `serve_file`.
+> The path is not percent-decoded, so files with spaces or other escaped characters in their name are not found.
 
-## What you get
+## Content Types
 
-- a content type from the extension, for the usual kinds of page, script, image and font. Anything else is `application/octet-stream`
-- an `ETag`, which is a hash of the content, and a **304** when `If-None-Match` has the same one
-- byte ranges on `GET`: `bytes=0-99`, `bytes=100-` and `bytes=-100`, as a **206**
-- the whole file instead of a range when `If-Range` is anything but the current `ETag`
-- a **416** with the file's size when a range starts past the end
+The content type is derived from the file extension, for common types of pages, scripts, images and fonts. All other files are sent as `application/octet-stream`.
 
-A range that makes no sense is ignored, and so is a list of several ranges. Both are a **200**.
+## Caching
 
-## What is refused
+Every response has an `ETag`, which is a hash of the content. If the request contains the same value in `If-None-Match`, the response is a `304` without a body.
 
-These paths are a **404**:
+## Range Requests
 
-- `..`, a leading slash or a backslash, which could leave the folder
-- a file or folder whose name starts with a dot, so a stray `.env` stays private
-- a name longer than the disk allows
+`GET` requests can ask for a part of the file with `bytes=0-99`, `bytes=100-` or `bytes=-100`, and receive a `206`:
 
-> Symbolic links are followed, even to a place outside the folder. Only put a link in the folder if you mean to publish what it points to.
+- If `If-Range` does not match the current `ETag`, the response contains the whole file.
+- A range that starts past the end of the file is a `416`.
+- Malformed ranges and requests for multiple ranges are ignored, and answered with a `200`.
+
+## Security
+
+Paths that could expose more than the directory are a `404`:
+
+- Paths that contain `..` or a backslash, or start with a slash
+- Files and directories whose name starts with a dot, such as `.env`
+
+> Symbolic links are followed, including links to files outside the directory.

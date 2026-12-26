@@ -1,51 +1,51 @@
 title: Routing
-lead: Routes are values of your own enum, so the compiler tells you when one has no handler.
+lead: Map requests to the variants of an enum, and let the compiler check that every route has a handler.
 
-For a JSON API, start with [annotations](api). Use this router for pages, files, cookies, and anything else where you want the whole request.
+`bl.Router` matches a method and a path to a value of your own enum. You then `match` on that value, so a route without a handler is a compile error instead of a runtime `404`.
 
-## Declare the routes
+> For JSON APIs, use [annotations](api) instead, which define the route and the handler together. Use the router for pages, files and any endpoint that needs full control over the request or the response.
+
+## Defining Routes
+
+Add each route with its method, its path and the enum variant it resolves to:
 
 ```blood router
 ```
 
-`get`, `post`, `put`, `patch` and `delete` cover the common methods. `add` takes any other method by name.
+The router has a function for the common methods: `get`, `post`, `put`, `patch` and `delete`. Use `add` for any other method.
 
-## Resolve a request
+## Resolving a Request
 
-`resolve` finds the route and returns the request with its parameters filled in. A `match` on your enum does the rest. Add a route and forget its handler, and the program does not compile.
+`resolve` returns the matching route and a copy of the request that contains the path parameters:
 
 ```blood resolve
 ```
 
-## Which route wins
+If nothing matches, `resolve` fails, and [`recover`](layers#recommended-stack) converts the failure to a response:
 
-| Rule | Example |
-|---|---|
-| Reading left to right, a literal beats a parameter | `/tasks/latest` before `/tasks/{id}` |
-| Between two routes of the same shape, the first one added wins | `/tasks/{id}` before `/tasks/{name}` |
-| A parameter never matches an empty segment | `/tasks//replies` is not `/tasks/{id}/replies` |
-| A trailing slash is a different path | `/tasks/` is not `/tasks` |
-| A literal also matches its percent-encoded form | `/t%61sks` is `/tasks` |
-| `HEAD` uses the `GET` route if it has none of its own | `HEAD /tasks` runs `GET /tasks` |
+- An unknown path is a `404`.
+- A known path with an unsupported method is a `405`. The `Allow` header lists the supported methods, such as `GET, DELETE, HEAD`.
 
-The order you add routes in matters only between routes of the same shape.
+## Path Parameters
 
-## When nothing matches
+A segment in braces, such as `{id}`, matches exactly one non-empty segment of the path. Read it with one of these functions:
 
-`resolve` fails for you, and `recover` turns the failure into a response:
+- `req.param("name")` returns an `Option<str>`.
+- `req.param_u64("id")?` returns a `u64`, and fails with a `422` that names the parameter if the value is anything but digits in the range of a `u64`.
 
-- an unknown path is a **404**
-- a known path with the wrong method is a **405**, with an `Allow` header listing the right ones. `HEAD` comes last whenever there is a `GET`: `GET, DELETE, HEAD`
+Parameters are percent-decoded after the path is split into segments. For the route `/files/{name}`, the path `/files/a%2Fb` sets `name` to `a/b`, but an encoded slash never affects which route matches.
 
-## Parameters
+> There are no wildcard segments. To serve a directory, use the path itself, as shown in [Static files](files).
 
-A `{name}` stands for one whole segment of the path. No pattern matches several segments, so serve a folder from the path itself, as in [Static files](files).
+## Matching Rules
 
-Parameters are decoded after the path is split. With the route `/files/{name}`, the path `/files/a%2Fb` gives `a/b` for `name`. An escaped slash cannot change which route matches.
+When more than one route matches a path, the most specific route wins:
 
-| Call | Gives |
-|---|---|
-| `req.param("name")` | `Option<str>` |
-| `req.param_u64("id")?` | `u64`, or a 422 that names the parameter |
+- Segments are compared from left to right, and a literal takes precedence over a parameter. `/tasks/latest` wins over `/tasks/{id}`, no matter which was added first.
+- For two routes with the same shape, such as `/tasks/{id}` and `/tasks/{name}`, the one that was added first wins.
 
-`param_u64` accepts digits only. `-1`, `+1`, `1.5` and a number too large for a `u64` are all a 422.
+A few details to be aware of:
+
+- A trailing slash is significant: `/tasks/` and `/tasks` are different paths.
+- Literals also match in percent-encoded form, so `/t%61sks` matches `/tasks`.
+- `HEAD` requests use the `GET` route, unless you add a `HEAD` route for the path.

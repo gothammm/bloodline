@@ -1,10 +1,18 @@
 title: TypeScript client
-lead: Generate TanStack Query hooks from a list of operations.
+lead: Generate TanStack Query hooks for your API from a list of operations.
+
+`bl.tsgen.client` returns the source of a TypeScript module with one hook per operation. `GET` operations become queries, and all others become mutations that invalidate the affected queries.
+
+## Quick Start
+
+List the operations of a service:
 
 ```blood tsgen
 ```
 
-Write the result to a file in your frontend. For `list`, `finish` and `remove` it contains:
+> If you [annotate a service](api#generating-clients), its operations are generated for you.
+
+Write the result to a file in your frontend. For `list`, `finish` and `remove`, it contains:
 
 ```ts
 export function useListTasks() {
@@ -31,30 +39,11 @@ export function useRemoveTasks(id: number) {
 }
 ```
 
-## The rules
+## Providing the HTTP Client
 
-- `GET` becomes a query. `POST`, `PUT`, `PATCH` and `DELETE` become mutations.
-- The query key is the path in pieces: `/tasks/{id}` is `["tasks", id]`.
-- A change invalidates its collection, which is the path before its last parameter. `/tasks/{id}` and `/tasks/{id}/done` both invalidate `["tasks"]`. TanStack Query matches keys by prefix, so this refreshes the list and every task.
-- A path without parameters is its own collection. `POST /tasks/archive` invalidates only `["tasks", "archive"]`.
-- A trailing slash is kept in the URL, because the router treats it as a different path.
-- Parameters named `id` or ending in `_id` are numbers. The rest are strings.
-- A parameter with a name the generated code uses, such as `client` or `body`, gets a `$` at the end. Hooks take their parameters by position, so callers do not see this.
+The generated code imports `client` from a `client.ts` file next to it. You write this file yourself, so you decide how requests are sent and how errors are handled. It needs one function per method you use:
 
-## What is refused
-
-`client` fails with a `bl.tsgen.Error` when the result would not be valid. `subject` says which service or operation is wrong, such as `operation "by-slug" (GET /tasks/{slug})`. `reason` says why, such as `the name "by-slug" is not an ASCII identifier`.
-
-- Service, operation and parameter names use ASCII letters, digits and underscores. They do not start with a digit and are not reserved words, so `delete` is refused and `remove` is fine.
-- Two operations cannot make the same hook name. A path cannot use a parameter twice.
-- The method is one of `GET`, `POST`, `PUT`, `PATCH` and `DELETE`, in capitals.
-- A path starts with one slash. Its literal parts contain only characters that a URL path allows.
-
-## What you provide
-
-A `client.ts` beside the generated file, with one function per method you use:
-
-```ts
+```ts client.ts
 const send = (method: string) => async (path: string, body?: unknown) => {
   const res = await fetch(path, {
     method,
@@ -72,3 +61,33 @@ export const client = {
   delete: send("DELETE"),
 }
 ```
+
+## Query Keys
+
+The query key consists of the segments of the path, with parameters replaced by their values. `/tasks/{id}` has the key `["tasks", id]`.
+
+## Query Invalidation
+
+A successful mutation invalidates the collection it belongs to, which is the path up to its last parameter. Both `/tasks/{id}` and `/tasks/{id}/done` invalidate `["tasks"]`. TanStack Query matches keys by prefix, so this refetches the list and every single task.
+
+A path without parameters is its own collection. `POST /tasks/archive` therefore only invalidates `["tasks", "archive"]`, and not the list of tasks.
+
+## Parameters
+
+Hooks take path parameters as positional arguments. A parameter that is named `id` or ends in `_id` is a `number`, and all others are a `string`.
+
+If the name of a parameter is already used in the generated code, such as `client` or `body`, a `$` is appended to it. This does not affect callers.
+
+## Errors
+
+`client` fails with a `bl.tsgen.Error` if the generated code would not be valid. The error has two fields:
+
+- `subject` is the service or operation that caused it, such as `operation "by-slug" (GET /tasks/{slug})`.
+- `reason` describes the problem, such as `the name "by-slug" is not an ASCII identifier`.
+
+Operations have to follow these rules:
+
+- Names of services, operations and parameters consist of ASCII letters, digits and underscores, and do not start with a digit. Reserved words are not allowed, so use `remove` instead of `delete`.
+- Hook names are unique, and so are the parameters within a path.
+- The method is `GET`, `POST`, `PUT`, `PATCH` or `DELETE`, in uppercase.
+- The path starts with a single slash and only contains characters that are valid in a URL path. A trailing slash is preserved.
