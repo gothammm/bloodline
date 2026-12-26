@@ -1,9 +1,9 @@
 #!/bin/bash
-# Checks bl.db with a PostgreSQL of its own that hangs, stops and restarts, and with an SQLite file
+# Checks bl.auth with a PostgreSQL of its own, and bl.db while that hangs, stops and restarts, and with an SQLite file
 # that several processes write to while others are killed.
-#   scripts/database.sh <the built dbtrial.main> [port]
+#   scripts/database.sh <the built dbtrial.main> <the built authtrial.main> [port]
 set -eu
-app=$1 port=${2:-5490}
+app=$1 auth=$2 port=${3:-5490}
 bin=$(pg_config --bindir 2>/dev/null || true)
 [ -x "$bin/initdb" ] || bin=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)
 while (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do port=$((port + 1)); done
@@ -24,6 +24,9 @@ server start
 
 [ "$("$app" "$url" suite 2>&1 | tee "$tmp/suite.out")" = "suite: " ] || fail "the suite for every database"
 echo "ok: migrations, and tests that undo their changes"
+
+"$auth" "$url" > "$tmp/auth.out" 2>&1 || fail "login"
+echo "ok: every login scenario, and logins at the same time"
 
 # One process migrates, and the others wait for it.
 jobs_=()

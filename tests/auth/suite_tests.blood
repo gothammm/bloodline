@@ -1,0 +1,179 @@
+namespace authtrial
+
+test "every login scenario on SQLite" {
+    provide { sql.sqlite.Memory, std.sys.Clock.Live, std.sys.Random.Live } {
+        let _ = bl.db.migrate([bl.auth.migrations()])?
+        every()?
+    }
+}
+
+priv bundle World = { sql.sqlite.Memory, std.sys.Clock.Live, std.sys.Random.Live, Pretend }
+
+/// Accepts one address only, and writes down who came.
+priv layer Invited: bl.auth.SignUp needs { bl.Log } {
+    fn allow(person: bl.auth.Person) -> bool { person.email == "ada@example.com" }
+    fn created(user: bl.auth.User) { bl.Log.line("created ${user.name}") }
+}
+
+test "the app decides who may open an account, and hears about it once" {
+    provide { World, std.sys.MemFs, bl.Log.File, Invited, bl.auth.Live(settings()?), App } {
+        let _ = bl.db.migrate([bl.auth.migrations()])?
+        for who in ["sub=2&email=bob@example.com", "sub=3&email=ada@example.com&email_verified=false"] {
+            let b = Browser {}
+            assert b.log_in("google", who).status == 403 && b.cookies.is_empty()
+        }
+        let ada = Browser {}
+        assert ada.log_in("google", ADA).status == 303 && ada.log_in("google", ADA).status == 303
+        assert std.sys.Fs.read_text("bloodline.log")? == "created Ada\n"
+    }
+}
+
+test "without sign-up, only existing accounts can log in" {
+    provide { World, bl.Log.Off } {
+        let _ = bl.db.migrate([bl.auth.migrations()])?
+        provide { bl.auth.SignUp.Anyone, bl.auth.Live(settings()?), App } {
+            let b = Browser {}
+            assert b.log_in("google", ADA).status == 303
+        }
+        provide { bl.auth.SignUp.Nobody, bl.auth.Live(settings()?), App } {
+            let b = Browser {}
+            assert b.log_in("google", ADA).status == 303
+            assert b.log_in("google", "sub=2").status == 403
+        }
+    }
+}
+
+test "a Google Workspace login refuses accounts from elsewhere" {
+    let config = bl.auth.config("https://app.example.com", [bl.auth.google_workspace("google-id", std.Redacted.new("google-secret"), "example.com")])?
+    provide { World, bl.Log.Off, bl.auth.SignUp.Anyone, bl.auth.Live(config), App } {
+        let _ = bl.db.migrate([bl.auth.migrations()])?
+        let b = Browser {}
+        assert head(b.get("/auth/google"), "location").ends_with("&hd=example.com")
+        // The address says example.com, but only `hd` counts.
+        assert b.log_in("google", ADA).status == 403 && b.log_in("google", "$ADA&hd=evil.example").status == 403
+        assert b.log_in("google", "$ADA&hd=example.com").status == 303
+    }
+}
+
+test "the log says what went wrong, without codes, tokens or secrets" {
+    provide { World, std.sys.MemFs, bl.Log.File, bl.auth.SignUp.Anyone, bl.auth.Live(settings()?), App } {
+        let _ = bl.db.migrate([bl.auth.migrations()])?
+        for bad in ["fault=refused", "fault=down", "aud=\"x\"", "exp=1", "nonce=x"] {
+            let b = Browser {}
+            let _ = b.log_in("google", "$bad&sub=hidden-code")
+        }
+        let b = Browser {}
+        let _ = b.log_in("github", "login=hidden-code")
+        assert std.sys.Fs.read_text("bloodline.log")? == """
+            bl.auth: google: the token request got 400
+            bl.auth: google: no answer to the token request
+            bl.auth: google: the id_token is for another client
+            bl.auth: google: the id_token has expired; is the clock of this server right?
+            bl.auth: google: the id_token belongs to another login
+            bl.auth: github: the answer has no user id
+
+            """
+    }
+}
+
+priv layer Down: sql.Db {
+    fn dialect() -> sql.Dialect { .Sqlite }
+    fn run(_tx: sql.TxScope, _kind: sql.BatchKind, _s: str, _params: [sql.Val], _id: u64) -> sql.BatchOut fails { sql.Error } { fail .Connection }
+    fn exec_script(_s: str) fails { sql.Error } { fail .Connection }
+    fn begin(_mode: sql.TxMode) -> u64 fails { sql.Error } { fail .Connection }
+    fn commit(_id: u64) fails { sql.Error } {}
+    fn rollback(_id: u64) fails { sql.Error } {}
+}
+
+test "while the database is down, nobody looks logged out" {
+    provide { Down, std.sys.Clock.Live, std.sys.Random.Live, Pretend, bl.Log.Off, bl.auth.SignUp.Anyone, bl.auth.Live(settings()?), App } {
+        let known = Browser { cookies: [(SESSION, std.text.repeat("a", 43))] }
+        assert known.get("/me").status == 503
+        // Without a cookie the database is not asked.
+        let new = Browser {}
+        assert new.get("/me").status == 401 && new.get("/auth/login").status == 200
+        let start = new.get("/auth/google")
+        assert start.status == 503 && start.body.contains("Login is not available")
+    }
+}
+
+test "on localhost the cookies work without HTTPS, and nowhere else" {
+    let config = bl.auth.config("http://localhost:8080", [bl.auth.github("github-id", std.Redacted.new("github-secret"))])?
+    provide { World, bl.Log.Off, bl.auth.SignUp.Anyone, bl.auth.Live(config), App } {
+        let _ = bl.db.migrate([bl.auth.migrations()])?
+        let sent = bl.Web.respond(bl.Req.get("/auth/github"))
+        assert head(sent, "location").contains("redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fauth%2Fgithub%2Fcallback")
+        assert head(sent, "set-cookie").starts_with("bl_auth_login=") && !head(sent, "set-cookie").contains("Secure")
+    }
+}
+
+test "an app can have a login page of its own, and send people there" {
+    let config = settings()?
+    config.login_path = "/sign-in"
+    provide { World, bl.Log.Off, bl.auth.SignUp.Anyone, bl.auth.Live(config), App } {
+        let _ = bl.db.migrate([bl.auth.migrations()])?
+        let b = Browser {}
+        assert b.get("/auth/login").status == 404
+        assert b.get("/auth/google/callback").body.contains("href=\"/sign-in\"")
+    }
+    assert head(bl.auth.to_login(config, bl.Req.get("/notes?page=2")), "location") == "https://app.example.com/sign-in?return_to=%2Fnotes%3Fpage%3D2"
+    assert head(bl.auth.to_login(config, bl.Req.post("/notes", "")), "location") == "https://app.example.com/sign-in?return_to=%2F"
+    assert head(bl.auth.to_login(config, bl.Req.get("//evil.example")), "location") == "https://app.example.com/sign-in?return_to=%2F"
+}
+
+test "any other OpenID Connect provider" {
+    let at = bl.auth.Oidc { name: "acme", label: "Acme <b>", issuer: "https://id.acme.example", authorize_url: "https://id.acme.example/authorize", token_url: "https://oauth2.googleapis.com/token" }
+    let config = bl.auth.config("https://app.example.com", [bl.auth.oidc(at, "google-id", std.Redacted.new("google-secret"))])?
+    provide { World, bl.Log.Off, bl.auth.SignUp.Anyone, bl.auth.Live(config), App } {
+        let b = Browser {}
+        assert b.get("/auth/login").body.contains("Continue with Acme &lt;b&gt;")
+        let _ = bl.db.migrate([bl.auth.migrations()])?
+        assert head(b.get("/auth/acme"), "location").starts_with("https://id.acme.example/authorize?client_id=google-id&")
+    }
+}
+
+test "a mistake in the settings is found at startup" {
+    let good = bl.auth.google("id", std.Redacted.new("secret"))
+    for url in ["", "app.example.com", "http://app.example.com", "http://localhost.evil.example", "http://localhost@evil.example", "https://", "https://a.example/app", "https://a.example?x", "https://A.example", "ftp://a.example"] {
+        assert (try bl.auth.config(url, [good.clone()])) is .Err(_)
+    }
+    for url in ["https://a.example", "https://a.example/", "https://a.example:8443", "http://localhost", "http://127.0.0.1:3000"] {
+        assert (try bl.auth.config(url, [good.clone()])) is .Ok(_)
+    }
+    let url = "https://a.example"
+    assert (try bl.auth.config(url, [])) is .Err(_)
+    assert (try bl.auth.config(url, [good.clone(), good.clone()])) is .Err(_)
+    assert (try bl.auth.config(url, [bl.auth.google("", std.Redacted.new("secret"))])) is .Err(_)
+    assert (try bl.auth.config(url, [bl.auth.github("id", std.Redacted.new(" "))])) is .Err(_)
+    let at = bl.auth.Oidc { name: "acme", label: "Acme", issuer: "https://a.example", authorize_url: "https://a.example/a", token_url: "https://a.example/t" }
+    assert (try bl.auth.config(url, [bl.auth.oidc(at, "id", std.Redacted.new("secret"))])) is .Ok(_)
+    for name in ["", "login", "logout", "connect", "Acme", "a/b", "a b"] {
+        assert (try bl.auth.config(url, [bl.auth.oidc(bl.auth.Oidc { name: name.clone(), ..at.clone() }, "id", std.Redacted.new("secret"))])) is .Err(_)
+    }
+    assert (try bl.auth.config(url, [bl.auth.oidc(bl.auth.Oidc { token_url: "http://a.example/t", ..at.clone() }, "id", std.Redacted.new("secret"))])) is .Err(_)
+}
+
+test "the fake logs in whoever a test names" {
+    let ada = bl.auth.User { id: "1", name: "Ada", email: "ada@example.com", picture: "", role: "admin" }
+    provide { bl.auth.Fake, App } {
+        assert bl.Web.respond(bl.Req.get("/me")).status == 401
+        assert bl.Web.respond(bl.auth.as_user(bl.Req.get("/me"), ada)).body == std.json.encode(ada)
+        assert bl.Web.respond(bl.auth.as_user(bl.Req.get("/admin"), ada)).status == 200
+        assert bl.Web.respond(bl.auth.as_user(bl.Req.post("/change", ""), ada)).status == 200
+        assert bl.Web.respond(bl.Req.get("/me").with_header("cookie", "bl_auth_fake=x")).status == 401
+    }
+}
+
+test "a session of bl.sessions never counts as a login, whatever is in it" {
+    let ada = bl.auth.User { id: "1", name: "Ada", email: "", picture: "", role: "admin" }
+    let req = bl.Req { session: .Some(bl.Session { id: std.text.repeat("a", 32), data: std.json.encode(ada) }), ..bl.Req {} }
+    assert bl.auth.user(req) is .None && bl.auth.this_device(req) is .None
+}
+
+test "calls to providers over the limit are refused at once" {
+    provide { std.sys.Host } {
+        provide { bl.auth.Providers.Live(0) } {
+            assert (try bl.auth.Providers.send(http.ClientRequest.get("https://localhost"))) is .Err(.ServiceUnavailable)
+        }
+    }
+}

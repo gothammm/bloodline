@@ -1,0 +1,24 @@
+/// Login without a provider or a database, for the tests of an app.
+namespace bl.auth
+
+/// Takes the place of `Live` in a test. A request belongs to whoever `as_user` says, and
+/// `/auth/...` is not answered. It believes every request, so never serve an app with it.
+pub layer Fake: Auth {
+    fn respond(_req: bl.Req) -> Option<bl.Resp> { .None }
+
+    fn session(req: bl.Req) -> Option<bl.Session> fails { bl.Fail } {
+        let token = req.cookie(FAKE_COOKIE) ?? return .None
+        let json = std.enc.base64_decode_vec(token, .UrlNoPad) ?? return .None
+        let who = std.json.decode_bytes<User>(json) ?? return .None
+        .Some(session_of(token, who))
+    }
+}
+
+priv const FAKE_COOKIE: str = "bl_auth_fake"
+
+/// The request as this user would send it, including the CSRF token.
+pub fn as_user(move req: bl.Req, who: User) -> bl.Req {
+    let token = std.enc.base64_str(std.json.encode(who), .UrlNoPad)
+    let csrf = bl.csrf_token(session_of(token, who))
+    req.with_header("cookie", "$FAKE_COOKIE=$token").with_header("x-csrf-token", csrf)
+}

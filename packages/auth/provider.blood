@@ -1,0 +1,173 @@
+/// Asks a provider who has just logged in.
+namespace bl.auth
+
+/// Calls providers. It is a service of its own so that tests can answer in their place.
+pub shareable service Providers {
+    fn send(req: http.ClientRequest) -> http.ClientResponse fails { bl.Fail }
+}
+
+/// How long all calls of one login may take together.
+priv const BUDGET_MS: u64 = 8_000
+
+/// Calls providers over HTTPS. Provide it once per process.
+///
+/// `at_once` limits how many calls run at the same time. If a provider stops answering, no more
+/// than that many worker threads wait for it, and further logins get a 503 right away. Keep it
+/// below the number of threads.
+pub layer Providers.Live(at_once: u64): Providers needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let running: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+
+    fn send(req: http.ClientRequest) -> http.ClientResponse fails { bl.Fail } {
+        let before = running.fetch_add(1, std.sync.Ordering.AcqRel)
+        defer { let _ = running.fetch_sub(1, std.sync.Ordering.AcqRel) }
+        if before >= at_once { fail .ServiceUnavailable }
+        // Without redirects, without plain HTTP and without private addresses.
+        provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+            http.Client.execute(req) catch { _ => fail .ServiceUnavailable }
+        }
+    }
+}
+
+/// Exchanges the code for a person. The access token is dropped at the end.
+///
+/// Fails with `ServiceUnavailable` if the provider does not answer, and with `BadGateway` if the
+/// answer cannot be trusted. Only the reason is logged, never what was sent or received.
+priv fn ask(config: Config, p: Provider, code: str, key: str) -> Person needs { Providers, bl.Log, std.sys.Clock } fails { bl.Fail } {
+    let until = std.sys.Clock.now() + BUDGET_MS * 1_000_000
+    let token = call(p, "token", until, token_request(config, p, code, key))?
+    match p.kind {
+        .Oidc { issuers, domain } => {
+            let claims = read_claims(token) ?? fail distrust(p, "the answer has no readable id_token")
+            check_claims(p, issuers, domain, claims, derived(key, "nonce"))?
+        }
+        .GitHub { api } => {
+            let access = text_at(token, "access_token")
+            if access == "" { fail distrust(p, "the answer has no access_token") }
+            let who = call(p, "user", until, api_request("$api/user", access)?)?
+            let mails = call(p, "email", until, api_request("$api/user/emails?per_page=100", access)?)?
+            github_person(who, mails) ?? fail distrust(p, "the answer has no user id")
+        }
+    }
+}
+
+priv fn distrust(p: Provider, reason: str) -> bl.Fail needs { bl.Log } {
+    bl.Log.line("bl.auth: ${p.name}: $reason")
+    .BadGateway
+}
+
+priv fn call(p: Provider, what: str, until: u64, move req: http.ClientRequest) -> Vec<u8> needs { Providers, bl.Log, std.sys.Clock } fails { bl.Fail } {
+    let left = until.saturating_sub(std.sys.Clock.now()) / 1_000_000
+    if left == 0 { bl.Log.line("bl.auth: ${p.name}: no time left for the $what request"); fail .ServiceUnavailable }
+    let limit = http.ClientTimeout { connect_ms: std.num.min(left, 3_000), headers_ms: left, total_ms: left, idle_ms: left }
+    let resp = Providers.send(req.with_timeout(limit).with_max_response_bytes(262_144)) catch {
+        e => { bl.Log.line("bl.auth: ${p.name}: no answer to the $what request"); fail e }
+    }
+    if resp.status == 200 { return resp.body.clone() }
+    bl.Log.line("bl.auth: ${p.name}: the $what request got ${resp.status}")
+    if resp.status >= 500 || resp.status == 429 { fail .ServiceUnavailable }
+    fail .BadGateway
+}
+
+priv fn token_request(config: Config, p: Provider, code: str, key: str) -> http.ClientRequest {
+    let form = query([
+        ("grant_type", "authorization_code")
+        ("code", code.clone())
+        ("redirect_uri", callback_url(config, p.name))
+        ("client_id", p.client_id.clone())
+        ("client_secret", p.client_secret.expose().to_owned())
+        ("code_verifier", derived(key, "verifier"))
+    ])
+    // GitHub answers with a form unless JSON is asked for.
+    let headers = http.ClientHeaders.new()
+    headers.set("content-type", "application/x-www-form-urlencoded") ?? ()
+    headers.set("accept", "application/json") ?? ()
+    http.ClientRequest { headers, body: .Text { data: form }, ..http.ClientRequest.post(p.token_url) }
+}
+
+priv fn api_request(url: str, access: str) -> http.ClientRequest fails { bl.Fail } {
+    let headers = http.ClientHeaders.new()
+    let ok: Result<(), http.InvalidHeader> = try {
+        headers.set("authorization", "Bearer $access")?
+        headers.set("accept", "application/vnd.github+json")?
+        // GitHub refuses requests without one.
+        headers.set("user-agent", "bloodline")?
+    }
+    if ok is .Err(_) { fail .BadGateway }
+    http.ClientRequest { headers, ..http.ClientRequest.get(url) }
+}
+
+/// `a=1&b=2`, with everything escaped that has a meaning in an address or a form.
+priv fn query(pairs: [(str, str)]) -> str {
+    let out = ""
+    for pair in pairs {
+        if out != "" { out.push("&") }
+        out.push("${pair.0}=")
+        std.enc.push_percent(mut out, pair.1, .Component)
+    }
+    out
+}
+
+/// A text field of a JSON object, or empty if it is missing, `null` or something else.
+priv fn text_at(json: [u8], name: str) -> str {
+    let found: Option<str> = try { std.json.Cursor.new(json).field(name)?.as_str()? }
+    found ?? ""
+}
+
+/// The claims of the ID token. Its signature is not checked: it came straight from the provider over
+/// HTTPS, which OpenID Connect Core 3.1.3.7 accepts in place of the signature.
+priv fn read_claims(token: [u8]) -> Option<Vec<u8>> {
+    let parts = std.text.split(text_at(token, "id_token"), ".")
+    if parts.len() != 3 { return .None }
+    let claims = std.enc.base64_decode_vec(parts[1], .UrlNoPad) ?? return .None
+    .Some(claims)
+}
+
+/// Whether the token was made for this app only.
+priv fn is_for(claims: [u8], client_id: str) -> bool {
+    if text_at(claims, "aud") == client_id { return true }
+    let list: Option<Vec<str>> = try { std.json.Cursor.new(claims).field("aud")?.decode<Vec<str>>()? }
+    let all = list ?? return false
+    all.len() == 1 && all[0] == client_id
+}
+
+/// Some providers send this as text.
+priv fn is_true(claims: [u8], name: str) -> bool {
+    let flag: Option<bool> = try { std.json.Cursor.new(claims).field(name)?.as_bool()? }
+    (flag ?? false) || text_at(claims, name) == "true"
+}
+
+priv fn check_claims(p: Provider, issuers: Vec<str>, domain: str, claims: [u8], nonce: str) -> Person needs { bl.Log, std.sys.Clock } fails { bl.Fail } {
+    let issuer = text_at(claims, "iss")
+    let known = false
+    for one in issuers { if one == issuer { known = true } }
+    if !known { fail distrust(p, "the id_token is from another issuer") }
+    if !is_for(claims, p.client_id) { fail distrust(p, "the id_token is for another client") }
+    let party = text_at(claims, "azp")
+    if party != "" && party != p.client_id { fail distrust(p, "the id_token was issued to another client") }
+    let expires: Option<i64> = try { std.json.Cursor.new(claims).field("exp")?.as_i64()? }
+    if (expires ?? 0) <= now_s() { fail distrust(p, "the id_token has expired; is the clock of this server right?") }
+    if !std.crypto.ct_eq(text_at(claims, "nonce"), nonce) { fail distrust(p, "the id_token belongs to another login") }
+    let subject = text_at(claims, "sub")
+    if subject == "" { fail distrust(p, "the id_token names nobody") }
+    // The login page of Google can be told to show only one organization, but anyone can change that address.
+    if domain != "" && text_at(claims, "hd") != domain {
+        bl.Log.line("bl.auth: ${p.name}: an account outside of $domain")
+        fail .Forbidden
+    }
+    let email = if is_true(claims, "email_verified") { text_at(claims, "email") } else { "" }
+    Person { provider: p.name.clone(), subject, name: text_at(claims, "name"), email, picture: text_at(claims, "picture") }
+}
+
+@derive(std.Json)
+priv struct Address { email: str, primary: bool, verified: bool }
+
+priv fn github_person(who: [u8], mails: [u8]) -> Option<Person> {
+    let id: Option<u64> = try { std.json.Cursor.new(who).field("id")?.as_u64()? }
+    let email = ""
+    let all = std.json.decode_bytes<Vec<Address>>(mails) ?? return .None
+    for one in all { if one.primary && one.verified { email = one.email.clone() } }
+    // Many people have not set a name.
+    let name = text_at(who, "name")
+    if name == "" { name = text_at(who, "login") }
+    .Some(Person { provider: "github", subject: "${id?}", name, email, picture: text_at(who, "avatar_url") })
+}

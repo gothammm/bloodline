@@ -1,0 +1,39 @@
+/// The login page and the pages for what can go wrong.
+namespace bl.auth
+
+priv const STYLE: str = "body{font:16px/1.5 system-ui,sans-serif;max-width:20rem;margin:18vh auto 0;padding:0 1rem;color-scheme:light dark}h1{font-size:1.4rem}a.button{display:block;margin:.75rem 0;padding:.7rem 1rem;border:1px solid;border-radius:.5rem;text-align:center;text-decoration:none;color:inherit}a.button:hover,a.button:focus{text-decoration:underline}"
+
+/// Text from outside, such as the name of a provider or a path, cannot become markup.
+priv fn escape(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+}
+
+/// `body` is markup.
+priv fn page(status: u16, title: str, body: str) -> bl.Resp {
+    let html = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>$title</title><style>$STYLE</style><h1>$title</h1>$body</html>"
+    let style = std.enc.base64_str(std.crypto.sha256(STYLE), .Standard)
+    bl.Resp.html(status, html).with_header("content-security-policy", "default-src 'none'; style-src 'sha256-$style'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+}
+
+priv fn login_page(config: Config, return_to: str) -> bl.Resp {
+    let links = ""
+    for p in config.providers {
+        links.push("<a class=\"button\" href=\"${escape(start_path(p.name, return_to))}\">Continue with ${escape(p.label)}</a>")
+    }
+    page(200, "Log in", links)
+}
+
+/// Says what happened, without details that only help an attacker, and offers to start again.
+priv fn problem(config: Config, status: u16, title: str, text: str) -> bl.Resp {
+    page(status, title, "<p>$text</p><a class=\"button\" href=\"${escape(config.login_path)}\">Back to login</a>")
+}
+
+priv fn failed(config: Config, p: Provider, failure: bl.Fail) -> bl.Resp {
+    let label = escape(p.label)
+    match failure {
+        .ServiceUnavailable => problem(config, 503, "Login is not available", "$label or this app cannot be reached right now. Please try again in a moment.").with_header("retry-after", "5")
+        .BadGateway => problem(config, 502, "The login did not work", "$label did not confirm who you are. Please try again.")
+        .Forbidden => problem(config, 403, "No access", "This $label account cannot be used here.")
+        _ => problem(config, 500, "The login did not work", "Something went wrong in this app. Please try again.")
+    }
+}

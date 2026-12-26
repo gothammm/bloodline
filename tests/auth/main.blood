@@ -1,0 +1,79 @@
+/// authtrial <url of a PostgreSQL database>    every login scenario, and what only happens with several connections
+/// authtrial providers                           asks the real Google and GitHub, which have to refuse a made-up code
+namespace authtrial
+
+/// One connection from the pool, as one request would use it.
+priv fn request(pool: sql.pg.Pool, req: bl.Req) -> bl.Resp needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let config = settings() ?? return bl.Resp.empty(500)
+    provide { sql.pg.Pooled(pool), Pretend, bl.auth.SignUp.Anyone, bl.Log.Off, bl.auth.Live(config), App } { bl.Web.respond(req) }
+}
+
+/// Sends the same requests at the same time, and returns the statuses.
+priv fn at_once(pool: sql.pg.Pool, reqs: [bl.Req; 4]) -> Vec<u16> needs { std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    scope {
+        let a = fork { request(pool, reqs[0]).status }
+        let b = fork { request(pool, reqs[1]).status }
+        let c = fork { request(pool, reqs[2]).status }
+        let d = request(pool, reqs[3]).status
+        [std.tasks.Task.join_ok(move a), std.tasks.Task.join_ok(move b), std.tasks.Task.join_ok(move c), d]
+    }
+}
+
+/// The last step of a login that has started, with its cookie.
+priv fn ready(pool: sql.pg.Pool, provider: str, said: str) -> bl.Req needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let sent = request(pool, bl.Req.get("/auth/$provider"))
+    bl.Req.get(callback(sent, provider, said)).with_header("cookie", std.text.split(head(sent, "set-cookie"), ";")[0])
+}
+
+priv fn give_up() -> u64 needs { bl.auth.Providers, std.sys.Clock } {
+    let start = std.sys.Clock.now()
+    let req = http.ClientRequest.get("https://example.com:81/").with_timeout(http.ClientTimeout { connect_ms: 1_500, headers_ms: 2_000, total_ms: 2_000, idle_ms: 2_000 })
+    let _ = bl.auth.Providers.send(req) ?? http.ClientResponse { status: 0 }
+    (std.sys.Clock.now() - start) / 1_000_000
+}
+
+/// Whether the real addresses, certificates and answers are as expected, as far as that is possible without an account.
+priv fn real_providers() needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError } {
+    provide { bl.auth.Providers.Live(2) } {
+        for url in ["https://oauth2.googleapis.com/token", "https://github.com/login/oauth/access_token", "https://api.github.com/user"] {
+            let req = if url.ends_with("user") { http.ClientRequest.get(url) } else { http.ClientRequest.post(url).with_text_body("grant_type=authorization_code&code=x&client_id=x&client_secret=x") }
+            let start = std.sys.Clock.now()
+            match (try bl.auth.Providers.send(req)) {
+                .Ok(resp) => std.sys.Stdio.write_out("$url: ${resp.status} after ${(std.sys.Clock.now() - start) / 1_000_000} ms\n")?
+                .Err(_) => std.sys.Stdio.write_out("$url: no answer\n")?
+            }
+        }
+        // A port where nothing answers. Two calls may wait for it, and the others are refused at once.
+        let took = scope {
+            let a = fork { give_up() }
+            let b = fork { give_up() }
+            let c = fork { give_up() }
+            let d = give_up()
+            "${std.tasks.Task.join_ok(move a)}, ${std.tasks.Task.join_ok(move b)}, ${std.tasks.Task.join_ok(move c)}, $d"
+        }
+        std.sys.Stdio.write_out("nobody there, four at once: gave up after $took ms\n")?
+    }
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, std.json.Bad, bl.Fail } {
+    if std.os.args()[0] == "providers" { return provide { std.tasks.PoolTasks } { real_providers()? } }
+    let pool = sql.pg.Pool.open_url(std.os.args()[0])?
+    defer sql.pg.Pool.close(move pool)
+    provide { std.tasks.PoolTasks, sql.pg.Pooled(pool) } {
+        let _ = bl.db.migrate([bl.auth.migrations()])?
+        every()?
+
+        for i in 0..200 {
+            // The same callback four times: one of them logs in.
+            let one = ready(pool, "google", "sub=1000")
+            let ok: u64 = 0
+            for status in at_once(pool, [one.clone(), one.clone(), one.clone(), one]) { if status == 303 { ok += 1 } else { assert status == 400 } }
+            assert ok == 1
+            // Four first logins of the same person: all of them work, and there is one account.
+            let who = "sub=${2000 + i}&email=new$i@example.com"
+            for status in at_once(pool, [ready(pool, "google", who), ready(pool, "google", who), ready(pool, "google", who), ready(pool, "google", who)]) { assert status == 303 }
+            assert count("bl_auth_identities WHERE subject = '${2000 + i}'")? == 1 && count("bl_auth_users WHERE email = 'new$i@example.com'")? == 1
+        }
+        std.sys.Stdio.write_out("auth: ok\n")?
+    }
+}

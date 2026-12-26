@@ -13,7 +13,7 @@ priv struct Group { name: str, pages: Vec<str> }
 priv fn groups() -> Vec<Group> {
     [
         Group { name: "Learn", pages: ["start", "api", "routing", "handlers", "layers"] }
-        Group { name: "Build", pages: ["sessions", "files", "live", "later", "ratelimit", "mcp", "typescript", "testing"] }
+        Group { name: "Build", pages: ["sessions", "login", "files", "live", "later", "ratelimit", "mcp", "typescript", "testing"] }
         Group { name: "Run", pages: ["settings", "database", "processes", "workers", "operations", "limits", "upgrading"] }
         Group { name: "Example", pages: ["tasks"] }
     ]
@@ -179,7 +179,7 @@ priv fn problems(book: Book, anchors: Map<str, Vec<str>>) -> Vec<str> {
 
 priv fn build(prefix: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError, std.Malformed } {
     let regions: Map<str, Region> = Map.new()
-    for folder in ["examples/guide", "examples/api"] {
+    for folder in ["examples/guide", "examples/api", "examples/login"] {
         for entry in std.sys.Fs.list(folder)? {
             let path = "$folder/${entry.name}"
             if entry.kind is .File && path.ends_with(".blood") { read_regions(path, std.sys.Fs.read_text(path)?, mut regions)? }

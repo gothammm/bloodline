@@ -1,0 +1,69 @@
+namespace login
+
+// docs: login-app
+pub layer App(config: bl.auth.Config): bl.Web needs { bl.auth.Auth, sql.Db, bl.Log, std.sys.Clock } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.access_log(req) { req =>
+            bl.secure_headers(req) { req =>
+                bl.auth.routes(req) { req => bl.recover(try handle(config, req)) }
+            }
+        }
+    }
+}
+
+priv fn handle(config: bl.auth.Config, req: bl.Req) -> bl.Resp needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    match req.path {
+        // A page: people who are not logged in are sent to the login page, and back afterwards.
+        "/" => if bl.auth.user(req) is .Some(user) { account(req, user)? } else { bl.auth.to_login(config, req) }
+        // An API: a 401 without a login.
+        "/me" => bl.Resp.json(200, bl.auth.require_user(req)?)
+        _ => fail .NotFound
+    }
+}
+// docs: end
+
+// docs: login-page
+priv fn account(req: bl.Req, user: bl.auth.User) -> bl.Resp needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    let token = "<input type=\"hidden\" name=\"csrf_token\" value=\"${bl.csrf_token(bl.require_session(req)?)}\">"
+    let page = "<!doctype html><title>Account</title><h1>${escape(user.name)}</h1><p>${escape(user.email)}</p><h2>Logins</h2>"
+    for name in ["google", "github"] {
+        let connected = false
+        for c in bl.auth.connections(user.id)? { if c.provider == name { connected = true } }
+        if connected { page.push("<p>$name</p>") } else {
+            page.push("<form method=\"post\" action=\"/auth/connect/$name\">$token<button>Connect $name</button></form>")
+        }
+    }
+    page.push("<h2>Devices</h2>")
+    let here = bl.auth.this_device(req) ?? ""
+    for d in bl.auth.devices(user.id)? {
+        page.push("<p>${escape(d.agent)}${if d.id == here { " (this one)" } else { "" }}</p>")
+    }
+    page.push("<form method=\"post\" action=\"/auth/logout\">$token<button>Log out</button></form>")
+    bl.Resp.html(200, page)
+}
+// docs: end
+
+priv fn escape(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+// docs: login-test
+test "the account page belongs to who is logged in" {
+    let ada = bl.auth.User { id: "1", name: "Ada <3", email: "ada@example.com", picture: "", role: "" }
+    let config = bl.auth.config("https://app.example.com", [bl.auth.github("id", std.Redacted.new("secret"))])?
+    provide { std.sys.Clock.Live, sql.sqlite.Memory, bl.Log.Off, bl.auth.Fake, App(config) } {
+        let _ = bl.db.migrate([bl.auth.migrations()])?
+        assert bl.Web.respond(bl.Req.get("/me")).status == 401
+        let page = bl.Web.respond(bl.auth.as_user(bl.Req.get("/"), ada))
+        assert page.status == 200
+        assert page.body.contains("<h1>Ada &lt;3</h1>")
+    }
+}
+// docs: end
+
+test "without a login, a page leads to the login page and an API says 401" {
+    let config = bl.auth.config("https://app.example.com", [bl.auth.github("id", std.Redacted.new("secret"))])?
+    provide { std.sys.Clock.Live, sql.sqlite.Memory, bl.Log.Off, bl.auth.Fake, App(config) } {
+        let page = bl.Web.respond(bl.Req.get("/"))
+        assert page.status == 303 && (page.header("location") ?? "") == "https://app.example.com/auth/login?return_to=%2F"
+        assert bl.Web.respond(bl.Req.get("/nowhere")).status == 404
+    }
+}

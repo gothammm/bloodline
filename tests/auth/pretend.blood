@@ -1,0 +1,124 @@
+/// A Google and a GitHub that say whatever a test asks for, and an app to log in to.
+namespace authtrial
+
+/// Answers in place of both providers. A test writes what they should say into the code, as a form:
+/// `sub=7&email=ada@example.com`. As the real ones, it refuses a code verifier that does not
+/// belong to the login, and a client secret that is wrong.
+pub layer Pretend: bl.auth.Providers {
+    fn send(req: http.ClientRequest) -> http.ClientResponse fails { bl.Fail } {
+        if req.url.starts_with("https://api.github.com/") {
+            let token = req.headers.get("authorization") ?? ""
+            let said = bl.Req.get("/?${std.text.strip_prefix(token, "Bearer ") ?? ""}")
+            if (req.headers.get("user-agent") ?? "") == "" { return reply(403, "") }
+            if req.url == "https://api.github.com/user" {
+                if said.query("sub") is .None { return reply(200, "{}") }
+                return reply(200, "{\"login\":\"${say(said, "login", "ada")}\",\"id\":${say(said, "sub", "")},\"name\":null,\"avatar_url\":\"https://pic.example/ada\",\"extra\":{\"a\":[1]}}")
+            }
+            let email = say(said, "email", "")
+            return reply(200, "[{\"email\":\"old@example.com\",\"primary\":false,\"verified\":true,\"visibility\":null},{\"email\":\"$email\",\"primary\":true,\"verified\":${say(said, "email_verified", "true")},\"visibility\":\"public\"}]")
+        }
+        let form = match req.body { .Text { data } => bl.Req { raw_query: data.clone(), ..bl.Req {} }, _ => return reply(400, "") }
+        let code = form.query("code") ?? ""
+        let said = bl.Req.get("/?$code")
+        match say(said, "fault", "") {
+            "down" => fail .ServiceUnavailable
+            "broken" => return reply(500, "oops")
+            "refused" => return reply(400, "{\"error\":\"invalid_grant\"}")
+            "html" => return reply(200, "<html>")
+            "error" => return reply(200, "{\"error\":\"bad_verification_code\"}")
+            _ => {}
+        }
+        let proof = std.enc.base64_str(std.crypto.sha256(form.query("code_verifier") ?? ""), .UrlNoPad)
+        if proof != say(said, "challenge", "") || form.query("grant_type") != .Some("authorization_code") { return reply(400, "") }
+        if req.url == "https://github.com/login/oauth/access_token" {
+            if form.query("client_secret") != .Some("github-secret") || form.query("redirect_uri") != .Some("https://app.example.com/auth/github/callback") { return reply(400, "") }
+            return reply(200, "{\"access_token\":\"$code\",\"token_type\":\"bearer\"}")
+        }
+        if req.url != "https://oauth2.googleapis.com/token" { return reply(404, "") }
+        if form.query("client_secret") != .Some("google-secret") || form.query("redirect_uri") != .Some("https://app.example.com/auth/google/callback") { return reply(400, "") }
+        let claims = "{\"iss\":\"${say(said, "iss", "https://accounts.google.com")}\",\"aud\":${say(said, "aud", "\"google-id\"")},\"azp\":\"${say(said, "azp", "google-id")}\",\"sub\":\"${say(said, "sub", "")}\",\"nonce\":\"${say(said, "nonce", "")}\",\"exp\":${say(said, "exp", "99999999999")},\"email\":\"${say(said, "email", "")}\",\"email_verified\":${say(said, "email_verified", "true")},\"hd\":\"${say(said, "hd", "")}\",\"name\":\"${say(said, "name", "Ada")}\",\"picture\":\"\"}"
+        reply(200, "{\"access_token\":\"x\",\"id_token\":\"e30.${std.enc.base64_str(claims, .UrlNoPad)}.c2ln\"}")
+    }
+}
+
+priv fn say(said: bl.Req, name: str, otherwise: str) -> str { said.query(name) ?? otherwise.clone() }
+
+priv fn reply(status: u16, body: str) -> http.ClientResponse {
+    let bytes: Vec<u8> = []
+    for b in std.bytes.of_str(body) { bytes.push(b) }
+    http.ClientResponse { status, body: bytes }
+}
+
+pub fn settings() -> bl.auth.Config fails { std.sys.IoError } {
+    bl.auth.config("https://app.example.com/", [bl.auth.google("google-id", std.Redacted.new("google-secret")), bl.auth.github("github-id", std.Redacted.new("github-secret"))])?
+}
+
+pub layer App: bl.Web needs { bl.auth.Auth } {
+    fn respond(req: bl.Req) -> bl.Resp { bl.auth.routes(req) { req => bl.recover(try handle(req)) } }
+}
+
+priv fn handle(req: bl.Req) -> bl.Resp fails { bl.Fail } {
+    match req.path {
+        "/me" => bl.Resp.json(200, bl.auth.require_user(req)?)
+        "/admin" => bl.Resp.json(200, bl.auth.require_role(req, "admin")?)
+        "/change" => { bl.require_csrf(req)?; bl.Resp.text(200, "changed") }
+        "/token" => bl.Resp.text(200, bl.csrf_token(bl.require_session(req)?))
+        "/device" => bl.Resp.text(200, bl.auth.this_device(req) ?? "")
+        _ => fail .NotFound
+    }
+}
+
+/// Keeps cookies as a browser does.
+pub struct Browser { pub cookies: Vec<(str, str)> = [] }
+
+pub fn Browser.send(mut browser: Browser, move req: bl.Req) -> bl.Resp needs { bl.Web } {
+    let line = ""
+    for c in browser.cookies { line.push("${if line == "" { "" } else { "; " }}${c.0}=${c.1}") }
+    let resp = bl.Web.respond(req.with_header("cookie", line).with_header("user-agent", "Trial/1.0"))
+    for h in resp.headers {
+        if h.0 != "set-cookie" { continue }
+        let pair = std.text.split_once(std.text.split(h.1, ";")[0], "=") ?? continue
+        let kept: Vec<(str, str)> = []
+        for c in browser.cookies { if c.0 != pair.before { kept.push(c.clone()) } }
+        if !h.1.contains("Max-Age=0") { kept.push((pair.before.clone(), pair.after.clone())) }
+        browser.cookies = kept
+    }
+    resp
+}
+
+pub fn Browser.get(mut browser: Browser, target: str) -> bl.Resp needs { bl.Web } { browser.send(bl.Req.get(target)) }
+
+/// A changing request with the token of the session.
+pub fn Browser.post(mut browser: Browser, target: str) -> bl.Resp needs { bl.Web } {
+    let token = browser.get("/token").body.clone()
+    browser.send(bl.Req.post(target, "").with_header("x-csrf-token", token))
+}
+
+pub fn Browser.cookie(browser: Browser, name: str) -> str {
+    for c in browser.cookies { if c.0 == name { return c.1.clone() } }
+    ""
+}
+
+/// The address to which the provider sends the browser back, once it has shown its own login page.
+pub fn callback(sent: bl.Resp, provider: str, said: str) -> str {
+    let to = sent.header("location") ?? ""
+    let asked = bl.Req.new("GET", to)
+    // What the test says comes first, so it wins.
+    let code = "$said&nonce=${asked.query("nonce") ?? ""}&challenge=${asked.query("code_challenge") ?? ""}"
+    let escaped = ""
+    std.enc.push_percent(mut escaped, code, .Component)
+    "/auth/$provider/callback?code=$escaped&state=${asked.query("state") ?? ""}"
+}
+
+/// A whole login.
+pub fn Browser.log_in(mut browser: Browser, provider: str, said: str) -> bl.Resp needs { bl.Web } {
+    let sent = browser.get("/auth/$provider")
+    browser.get(callback(sent, provider, said))
+}
+
+pub fn Browser.user(mut browser: Browser) -> bl.auth.User needs { bl.Web } fails { std.json.Bad } {
+    std.json.decode<bl.auth.User>(browser.get("/me").body)?
+}
+
+/// A header, or empty.
+pub fn head(resp: bl.Resp, name: str) -> str { resp.header(name) ?? "" }

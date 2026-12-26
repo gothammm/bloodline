@@ -1,0 +1,137 @@
+/// Which providers an app accepts, and the address it runs at.
+namespace bl.auth
+
+/// How the answer of a provider becomes a person.
+priv enum Kind {
+    /// OpenID Connect: the token answer contains a signed description of the person.
+    /// With a `domain`, only accounts of that Google Workspace organization are accepted.
+    Oidc { issuers: Vec<str>, domain: str }
+    /// GitHub has no OpenID Connect for users, so its API is asked.
+    GitHub { api: str }
+}
+
+pub struct Provider {
+    /// Used in the addresses, such as `/auth/google`, and stored with each account.
+    pub name: str
+    /// Shown on the login page.
+    pub label: str
+    priv client_id: str
+    priv client_secret: std.Redacted<str>
+    priv authorize_url: str
+    priv token_url: str
+    priv scopes: str
+    priv kind: Kind
+}
+
+/// Login with Google. Create the client at https://console.cloud.google.com/auth/clients.
+pub fn google(client_id: str, client_secret: std.Redacted<str>) -> Provider { google_workspace(client_id, client_secret, "") }
+
+/// Login with Google, only for the accounts of one organization, such as `example.com`.
+pub fn google_workspace(client_id: str, client_secret: std.Redacted<str>, domain: str) -> Provider {
+    Provider {
+        name: "google", label: "Google"
+        client_id: client_id.clone(), client_secret: client_secret.clone()
+        authorize_url: "https://accounts.google.com/o/oauth2/v2/auth"
+        token_url: "https://oauth2.googleapis.com/token"
+        scopes: "openid email profile"
+        // Google documents both spellings.
+        kind: .Oidc { issuers: ["https://accounts.google.com", "accounts.google.com"], domain: domain.clone() }
+    }
+}
+
+/// Login with GitHub. Create an OAuth app at https://github.com/settings/developers.
+pub fn github(client_id: str, client_secret: std.Redacted<str>) -> Provider {
+    Provider {
+        name: "github", label: "GitHub"
+        client_id: client_id.clone(), client_secret: client_secret.clone()
+        authorize_url: "https://github.com/login/oauth/authorize"
+        token_url: "https://github.com/login/oauth/access_token"
+        scopes: "user:email"
+        kind: .GitHub { api: "https://api.github.com" }
+    }
+}
+
+/// The addresses of an OpenID Connect provider, from its `/.well-known/openid-configuration`.
+pub struct Oidc {
+    pub name: str
+    pub label: str
+    pub issuer: str
+    pub authorize_url: str
+    pub token_url: str
+}
+
+/// Any provider that supports OpenID Connect with the authorization code flow.
+pub fn oidc(at: Oidc, client_id: str, client_secret: std.Redacted<str>) -> Provider {
+    Provider {
+        name: at.name.clone(), label: at.label.clone()
+        client_id: client_id.clone(), client_secret: client_secret.clone()
+        authorize_url: at.authorize_url.clone(), token_url: at.token_url.clone()
+        scopes: "openid email profile"
+        kind: .Oidc { issuers: [at.issuer.clone()], domain: "" }
+    }
+}
+
+pub struct Config {
+    priv url: str
+    priv providers: Vec<Provider>
+    /// A session ends when it was not used for this many days.
+    pub session_days: i64 = 30
+    /// Where `to_login` and the links on error pages lead. Set it if the app has a login page of its own.
+    pub login_path: str = "/auth/login"
+}
+
+/// Checks the settings, so that a mistake stops the app at startup and not at the first login.
+///
+/// `url` is the address people see, such as `https://app.example.com`. The `Host` header is never
+/// used, because the sender of a request chooses it. Without HTTPS only `localhost` is accepted.
+pub fn config(url: str, move providers: Vec<Provider>) -> Config fails { std.sys.IoError } {
+    let origin = (std.text.strip_suffix(url, "/") ?? url.clone())
+    if !is_origin(origin) {
+        fail std.sys.io(.Invalid, "bl.auth: the url must look like https://app.example.com, or http://localhost:8080, but is '$url'")
+    }
+    if providers.is_empty() { fail std.sys.io(.Invalid, "bl.auth: at least one provider is needed") }
+    let seen: Vec<str> = []
+    for p in providers {
+        if !is_name(p.name) || p.name is "login" | "logout" | "connect" { fail std.sys.io(.Invalid, "bl.auth: '${p.name}' cannot be the name of a provider") }
+        for name in seen { if name == p.name { fail std.sys.io(.Invalid, "bl.auth: two providers are named '${p.name}'") } }
+        if p.client_id.trim() == "" { fail std.sys.io(.Invalid, "bl.auth: the client id of ${p.name} is missing") }
+        if p.client_secret.expose().trim() == "" { fail std.sys.io(.Invalid, "bl.auth: the client secret of ${p.name} is missing") }
+        if !p.authorize_url.starts_with("https://") || !p.token_url.starts_with("https://") { fail std.sys.io(.Invalid, "bl.auth: the addresses of ${p.name} must start with https://") }
+        seen.push(p.name.clone())
+    }
+    Config { url: origin, providers }
+}
+
+priv fn provider_named(config: Config, name: str) -> Option<Provider> {
+    for p in config.providers { if p.name == name { return .Some(p.clone()) } }
+    .None
+}
+
+priv fn is_https(config: Config) -> bool { config.url.starts_with("https://") }
+
+/// Where the provider sends the browser back to. It has to be registered there, letter by letter.
+priv fn callback_url(config: Config, provider: str) -> str { "${config.url}/auth/$provider/callback" }
+
+/// A scheme and a host, optionally with a port, and nothing after it.
+priv fn is_origin(url: str) -> bool {
+    let secure = url.starts_with("https://")
+    if !secure && !url.starts_with("http://") { return false }
+    let host = url[if secure { 8 } else { 7 }..]
+    if host == "" { return false }
+    for b in std.bytes.of_str(host) {
+        let ok = (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45 || b == 46 || b == 58 // a-z 0-9 - . :
+        if !ok { return false }
+    }
+    if secure { return true }
+    let name = host[0..std.text.find_byte_in(host, 0, host.len(), ':')]
+    name == "localhost" || name == "127.0.0.1"
+}
+
+/// It becomes part of a path.
+priv fn is_name(name: str) -> bool {
+    if name == "" || name.len() > 40 { return false }
+    for b in std.bytes.of_str(name) {
+        if !((b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45) { return false } // a-z 0-9 -
+    }
+    true
+}

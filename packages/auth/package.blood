@@ -1,0 +1,13 @@
+/// Login with Google, GitHub or any other OpenID Connect provider, with accounts and sessions in the
+/// app's own database.
+Package {
+    name: "bl.auth"
+    version: "0.3.0"
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "bl", caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.db", caps: [.Clock, .Net] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+}

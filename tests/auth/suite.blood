@@ -1,0 +1,308 @@
+/// What must hold on every database. Each function starts with empty tables.
+namespace authtrial
+
+@derive(sql.Row)
+struct Count { n: i64 }
+
+pub fn count(q: str) -> i64 needs { sql.Db } fails { sql.Error } { sql.query_one<Count>("SELECT count(*) AS n FROM $q", [])?.n }
+
+pub fn empty() needs { sql.Db } fails { sql.Error } {
+    for table in ["sessions", "attempts", "identities", "users"] { let _ = sql.exec("DELETE FROM bl_auth_$table", [])? }
+}
+
+priv const ADA: str = "sub=1&email=ada@example.com"
+priv const SESSION: str = "__Host-bl_auth"
+
+pub fn a_login() needs { bl.Web, sql.Db } fails { std.json.Bad, sql.Error } {
+    let b = Browser {}
+    let page = b.get("/auth/login?return_to=/me%3Fa=1")
+    assert page.status == 200 && page.body.contains("href=\"/auth/google?return_to=%2Fme%3Fa%3D1\"") && page.body.contains("Continue with GitHub")
+
+    let sent = b.get("/auth/google?return_to=/me%3Fa=1")
+    assert sent.status == 303
+    let to = head(sent, "location")
+    assert to.starts_with("https://accounts.google.com/o/oauth2/v2/auth?client_id=google-id&redirect_uri=https%3A%2F%2Fapp.example.com%2Fauth%2Fgoogle%2Fcallback&response_type=code&scope=openid%20email%20profile&state=")
+    assert to.contains("&code_challenge_method=S256") && !to.contains("secret")
+    let started = head(sent, "set-cookie")
+    assert started.starts_with("__Host-bl_auth_login=") && started.ends_with("; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600")
+
+    let back = b.get(callback(sent, "google", ADA))
+    assert back.status == 303 && head(back, "location") == "https://app.example.com/me?a=1"
+    assert head(back, "cache-control") == "no-store"
+    assert b.cookies.len() == 1 && b.cookie(SESSION).len() == 43
+    let me = b.get("/me")
+    assert me.status == 200 && me.body.contains("\"name\":\"Ada\",\"email\":\"ada@example.com\"")
+
+    // The database can log nobody in: it only has a hash.
+    assert sql.query_as<Count>("SELECT count(*) AS n FROM bl_auth_sessions WHERE id = ?", [sql.text(b.cookie(SESSION))])?[0].n == 0
+    assert count("bl_auth_attempts")? == 0
+
+    // Again: the same account, a new session, and the old one is over.
+    let old = b.cookie(SESSION)
+    assert b.log_in("google", ADA).status == 303
+    assert b.cookie(SESSION) != old && b.get("/me").body == me.body
+    let stale = Browser { cookies: [(SESSION, old)] }
+    assert stale.get("/me").status == 401
+    assert count("bl_auth_users")? == 1 && count("bl_auth_sessions")? == 1
+}
+
+pub fn github() needs { bl.Web, sql.Db } fails { std.json.Bad, sql.Error } {
+    let b = Browser {}
+    let to = head(b.get("/auth/github"), "location")
+    assert to.starts_with("https://github.com/login/oauth/authorize?client_id=github-id&") && to.contains("scope=user%3Aemail") && !to.contains("nonce=")
+    assert head(b.log_in("github", "sub=9&email=grace@example.com&login=grace"), "location") == "https://app.example.com/"
+    assert b.get("/me").body.contains("\"name\":\"grace\",\"email\":\"grace@example.com\",\"picture\":\"https://pic.example/ada\"")
+}
+
+/// An address that the provider did not confirm may belong to anybody.
+pub fn unconfirmed_email() needs { bl.Web, sql.Db } fails { sql.Error } {
+    for provider in ["google", "github"] {
+        for flag in ["false", "\"false\"", "null"] {
+            if provider == "github" && flag != "false" { continue }
+            empty()?
+            let b = Browser {}
+            assert b.log_in(provider, "$ADA&email_verified=$flag").status == 303
+            assert b.get("/me").body.contains("\"email\":\"\"")
+        }
+    }
+    empty()?
+    let b = Browser {}
+    assert b.log_in("google", "$ADA&email_verified=\"true\"").status == 303 && b.get("/me").body.contains("ada@example.com")
+}
+
+pub fn state() needs { bl.Web, sql.Db } fails { std.json.Bad, sql.Error } {
+    let b = Browser {}
+    let target = callback(b.get("/auth/google"), "google", ADA)
+
+    // Somebody sends the address of a login they have started to another person.
+    let other = Browser {}
+    assert other.get(target).status == 400 && other.cookies.is_empty()
+    let _ = other.get("/auth/google")
+    assert other.get(target).status == 400 && other.cookie(SESSION) == ""
+    // Theirs goes on.
+    assert other.cookie("__Host-bl_auth_login") != ""
+
+    // A wrong or missing state does not use up the login, whose cookie the tests keep here.
+    let kept = b.cookies.clone()
+    for bad in ["", "&state=", "&state=x"] {
+        let guess = Browser { cookies: kept.clone() }
+        assert guess.get("${std.text.split(target, "&state=")[0]}$bad").status == 400
+    }
+    // One provider cannot answer for another.
+    let swapped = Browser {}
+    let asked = swapped.get("/auth/google")
+    assert swapped.get(callback(asked, "github", ADA)).status == 400
+
+    assert b.get(target).status == 303
+    // It works once.
+    let again = Browser { cookies: kept.clone() }
+    let used = again.get(target)
+    assert used.status == 400 && used.body.contains("This login has expired") && again.cookies.is_empty()
+
+    // And for ten minutes.
+    let late = Browser {}
+    let sent = late.get("/auth/google")
+    let _ = sql.exec("UPDATE bl_auth_attempts SET expires_s = expires_s - 600", [])?
+    assert late.get(callback(sent, "google", ADA)).status == 400
+    // The next login removes what nobody came back for.
+    let _ = b.get("/auth/google")
+    let _ = sql.exec("UPDATE bl_auth_attempts SET expires_s = 1", [])?
+    let _ = b.get("/auth/google")
+    assert count("bl_auth_attempts")? == 1
+}
+
+pub fn bad_answers() needs { bl.Web, sql.Db } fails { std.json.Bad, sql.Error } {
+    for bad in [
+        "iss=https://evil.example", "iss=", "aud=\"other\"", "aud=[\"google-id\",\"other\"]", "aud=[]", "aud=null", "azp=other"
+        "exp=1", "exp=null", "exp=\"99999999999\"", "nonce=x", "nonce=", "sub=", "challenge=x"
+        "fault=refused", "fault=html", "fault=error"
+    ] {
+        let b = Browser {}
+        let resp = b.log_in("google", "$bad&$ADA")
+        assert resp.status == 502 && b.cookies.is_empty()
+    }
+    for bad in ["fault=error", "fault=html", "challenge=x", "login=ada"] {
+        let b = Browser {}
+        assert b.log_in("github", bad).status == 502 && b.cookies.is_empty()
+    }
+    for bad in ["fault=down", "fault=broken"] {
+        let b = Browser {}
+        let resp = b.log_in("google", bad)
+        assert resp.status == 503 && head(resp, "retry-after") == "5" && b.cookies.is_empty()
+    }
+    assert count("bl_auth_users")? == 0
+    // Both spellings are Google, and a list is fine if it only names this app.
+    for good in ["iss=accounts.google.com", "aud=[\"google-id\"]", "azp="] {
+        let b = Browser {}
+        assert b.log_in("google", "$good&$ADA").status == 303
+    }
+    // The person changed their mind.
+    let b = Browser {}
+    let state = bl.Req.new("GET", head(b.get("/auth/github"), "location")).query("state") ?? ""
+    let cancelled = b.get("/auth/github/callback?error=access_denied&error_description=%3Cscript%3E&state=$state")
+    assert cancelled.status == 400 && cancelled.body.contains("was cancelled") && !cancelled.body.contains("script")
+    assert b.cookies.is_empty()
+}
+
+pub fn return_address() needs { bl.Web, sql.Db } fails { std.json.Bad } {
+    for bad in ["https://evil.example", "//evil.example", "/%5Cevil.example", "/%09/evil.example", "/a%0D%0Aset-cookie:%20x=1", "evil", "", "javascript:alert(1)", "/%C3%A9"] {
+        let b = Browser {}
+        let sent = b.get("/auth/google?return_to=$bad")
+        assert head(b.get(callback(sent, "google", ADA)), "location") == "https://app.example.com/"
+        assert b.get("/auth/login?return_to=$bad").body.contains("href=\"/auth/google\"")
+    }
+    // The header is what the sender says, and plays no part.
+    let b = Browser {}
+    let sent = b.send(bl.Req.get("/auth/google").with_header("host", "evil.example").with_header("x-forwarded-host", "evil.example"))
+    assert !head(sent, "location").contains("evil")
+}
+
+/// Accounts are connected by someone who is logged in, and never because of an email address.
+pub fn connecting() needs { bl.Web, sql.Db } fails { std.json.Bad, sql.Error, bl.Fail } {
+    let ada = Browser {}
+    assert ada.log_in("google", ADA).status == 303
+    let me = ada.user()?
+    let thief = Browser {}
+    let refused = thief.log_in("github", "sub=5&email=ada@example.com")
+    assert refused.status == 409 && thief.cookies.is_empty() && count("bl_auth_identities")? == 1
+
+    // Another site cannot start it.
+    assert ada.send(bl.Req.post("/auth/connect/github", "")).status == 403
+    assert ada.get("/auth/connect/github").status == 405
+    assert thief.send(bl.Req.post("/auth/connect/github", "")).status == 401
+
+    let sent = ada.post("/auth/connect/github?return_to=/me")
+    let done = ada.get(callback(sent, "github", "sub=5&email=ada@example.com"))
+    assert done.status == 303 && head(done, "location") == "https://app.example.com/me"
+    assert bl.auth.connections(me.id)? == [bl.auth.Connection { provider: "github", email: "ada@example.com" }, bl.auth.Connection { provider: "google", email: "ada@example.com" }]
+    assert thief.log_in("github", "sub=5").status == 303 && thief.get("/me").body == ada.get("/me").body
+
+    // Twice is fine, and a second GitHub account is not.
+    assert ada.get(callback(ada.post("/auth/connect/github"), "github", "sub=5")).status == 303
+    assert ada.get(callback(ada.post("/auth/connect/github"), "github", "sub=6")).status == 409
+    // Neither is one that belongs to somebody else.
+    let bob = Browser {}
+    assert bob.log_in("google", "sub=2").status == 303
+    assert bob.get(callback(bob.post("/auth/connect/github"), "github", "sub=5")).status == 409
+
+    // Logged out, or somebody else, on the way back.
+    let sent2 = bob.post("/auth/connect/github")
+    let half = Browser { cookies: [("__Host-bl_auth_login", bob.cookie("__Host-bl_auth_login"))] }
+    assert half.get(callback(sent2, "github", "sub=7")).status == 400
+    let sent3 = bob.post("/auth/connect/github")
+    let mixed = Browser { cookies: [("__Host-bl_auth_login", bob.cookie("__Host-bl_auth_login")), (SESSION, ada.cookie(SESSION))] }
+    assert mixed.get(callback(sent3, "github", "sub=7")).status == 400
+    assert count("bl_auth_identities")? == 3
+
+    // One login has to remain.
+    bl.auth.disconnect(me.id, "github")?
+    assert (try bl.auth.disconnect(me.id, "google")) is .Err(.Conflict)
+    assert (try bl.auth.disconnect(me.id, "github")) is .Err(.Conflict)
+    assert bl.auth.connections(me.id)?.len() == 1
+}
+
+pub fn logging_out() needs { bl.Web, sql.Db, std.sys.Clock } fails { std.json.Bad, sql.Error, bl.Fail } {
+    let a = Browser {}
+    let b = Browser {}
+    let c = Browser {}
+    let bob = Browser {}
+    assert a.log_in("google", ADA).status == 303 && b.log_in("google", ADA).status == 303 && c.log_in("google", ADA).status == 303
+    assert bob.log_in("google", "sub=2").status == 303
+    let me = a.user()?
+    let him = bob.user()?
+
+    assert a.send(bl.Req.post("/auth/logout", "")).status == 403 && a.get("/auth/logout").status == 404 && a.get("/me").status == 200
+    assert a.send(bl.Req.post("/auth/logout", "").with_header("x-csrf-token", bob.get("/token").body)).status == 403
+    let kept = a.cookies.clone()
+    assert a.post("/auth/logout").status == 204 && a.cookies.is_empty()
+    let stale = Browser { cookies: kept }
+    assert stale.get("/me").status == 401 && b.get("/me").status == 200
+
+    // A form has the token in a field.
+    let form = c.send(bl.Req.post("/auth/logout", "csrf_token=${c.get("/token").body}"))
+    assert form.status == 303 && head(form, "location") == "https://app.example.com/" && c.cookies.is_empty()
+
+    let list = bl.auth.devices(me.id)?
+    assert list.len() == 1 && list[0].agent == "Trial/1.0" && list[0].id == b.get("/device").body
+    assert (try bl.auth.log_out(him.id, list[0].id)) is .Err(.NotFound)
+    bl.auth.log_out(me.id, list[0].id)?
+    assert b.get("/me").status == 401
+
+    assert a.log_in("google", ADA).status == 303 && b.log_in("google", ADA).status == 303
+    assert a.post("/auth/logout?everywhere=1").status == 204
+    assert b.get("/me").status == 401 && bob.get("/me").status == 200
+}
+
+pub fn sessions() needs { bl.Web, sql.Db, std.sys.Clock } fails { std.json.Bad, sql.Error } {
+    let b = Browser {}
+    assert b.get("/me").status == 401 && b.get("/nowhere").status == 404
+    assert b.log_in("google", ADA).status == 303
+    let good = b.cookie(SESSION)
+    for bad in ["", "x", "' OR 1=1 --", "${good}x", good[0..42].clone(), "A${good[1..]}"] {
+        if bad == good { continue }
+        let guess = Browser { cookies: [(SESSION, bad.clone())] }
+        assert guess.get("/me").status == 401
+    }
+    // The cookie of `bl.sessions` has another name, and does not count.
+    let other = Browser { cookies: [("__Host-bl_session", good)] }
+    assert other.get("/me").status == 401
+    // A change needs the token.
+    assert b.send(bl.Req.post("/change", "")).status == 403 && b.post("/change").status == 200
+
+    // Used once a day, it goes on.
+    let _ = sql.exec("UPDATE bl_auth_sessions SET seen_s = seen_s - 86400, expires_s = expires_s - 86400", [])?
+    let before = count("bl_auth_sessions WHERE expires_s > ${std.sys.Clock.wall().ns / 1_000_000_000 + 30 * 86_400 - 60}")?
+    assert b.get("/me").status == 200
+    let after = count("bl_auth_sessions WHERE expires_s > ${std.sys.Clock.wall().ns / 1_000_000_000 + 30 * 86_400 - 60}")?
+    assert before == 0 && after == 1
+    // Unused, it ends, and the next login removes it.
+    let _ = sql.exec("UPDATE bl_auth_sessions SET expires_s = 1", [])?
+    assert b.get("/me").status == 401
+    let next = Browser {}
+    assert next.log_in("google", ADA).status == 303 && count("bl_auth_sessions")? == 1
+}
+
+pub fn accounts() needs { bl.Web, sql.Db } fails { std.json.Bad, sql.Error, bl.Fail } {
+    let b = Browser {}
+    assert b.get("/admin").status == 401
+    assert b.log_in("google", ADA).status == 303
+    let me = b.user()?
+    assert b.get("/admin").status == 403
+    bl.auth.set_role(me.id, "admin")?
+    assert b.get("/admin").status == 200
+    assert bl.auth.find_user(me.id)?.unwrap_or(me.clone()).role == "admin"
+    assert (try bl.auth.set_role("nobody", "admin")) is .Err(.NotFound)
+    assert bl.auth.find_user("nobody")? is .None
+    bl.auth.delete_user(me.id)?
+    assert b.get("/me").status == 401
+    assert count("bl_auth_users")? + count("bl_auth_identities")? + count("bl_auth_sessions")? == 0
+}
+
+pub fn routes() needs { bl.Web, sql.Db } fails { std.json.Bad, sql.Error } {
+    let b = Browser {}
+    for path in ["/auth/", "/auth/other", "/auth/other/callback", "/auth/google/x", "/auth/connect", "/authx"] { assert b.get(path).status == 404 }
+    assert b.send(bl.Req.new("HEAD", "/auth/login")).status == 200
+    // Only reads by name: nothing starts and nothing ends.
+    for path in ["/auth/google", "/auth/google/callback"] { assert b.send(bl.Req.new("HEAD", path)).status == 405 }
+    assert b.send(bl.Req.post("/auth/google", "")).status == 405
+    assert count("bl_auth_attempts")? == 0
+    let page = b.get("/auth/login")
+    assert head(page, "content-security-policy").contains("default-src 'none'") && head(page, "referrer-policy") == "no-referrer"
+}
+
+/// Everything above, for an app on the database in use.
+pub fn every() needs { sql.Db, std.sys.Clock, std.sys.Random } fails { std.json.Bad, sql.Error, bl.Fail, std.sys.IoError } {
+    provide { Pretend, bl.auth.SignUp.Anyone, bl.Log.Off, bl.auth.Live(settings()?), App } {
+        empty()?; a_login()?
+        empty()?; github()?
+        empty()?; unconfirmed_email()?
+        empty()?; state()?
+        empty()?; bad_answers()?
+        empty()?; return_address()?
+        empty()?; connecting()?
+        empty()?; logging_out()?
+        empty()?; sessions()?
+        empty()?; accounts()?
+        empty()?; routes()?
+    }
+}

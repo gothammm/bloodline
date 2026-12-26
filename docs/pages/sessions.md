@@ -3,6 +3,8 @@ lead: Authenticate users with server-side sessions, a hardened cookie and CSRF p
 
 `bl.Sessions` stores a string of your choice, such as a user id, under a random 128-bit session id. The browser only receives the id, in an `HttpOnly` cookie. Sessions expire after 14 days by default.
 
+> To log users in with Google or GitHub, use [`bl.auth`](login). It brings its own sessions, which are stored in your database.
+
 ## Quick Start
 
 Create a session after you have verified the credentials, and destroy it on logout:

@@ -51,6 +51,7 @@ Read the documentation at **https://gothammm.github.io/bloodline/**.
 | [Hello](examples/guide/hello.blood) | the smallest app, with its test | [Getting started](https://gothammm.github.io/bloodline/start) |
 | [JSON API](examples/api/api.blood) | annotated endpoints, typed errors, a TypeScript client | [JSON APIs](https://gothammm.github.io/bloodline/api) |
 | [Tasks](examples/tasks) | SQLite, sessions, CSRF protection and tests for the whole app | [Example: Tasks](https://gothammm.github.io/bloodline/tasks) |
+| [Login](examples/login) | Google and GitHub login, several logins per account, devices | [Login](https://gothammm.github.io/bloodline/login) |
 | [Docs server](docs/serve.blood) | static files and a custom 404 page | [Static files](https://gothammm.github.io/bloodline/files) |
 
 Smaller samples for [routing](examples/guide/routing.blood), [handlers](examples/guide/handlers.blood), [layers and guards](examples/guide/layers.blood), [sessions](examples/guide/sessions.blood) and [logging, health checks and supervision](examples/guide/operations.blood) are in [examples/guide](examples/guide).
@@ -78,7 +79,7 @@ sh scripts/check.sh    # run the checks CI runs
 CI also measures which lines the tests run, with [Bloodwork](https://github.com/gothammm/bloodwork), and fails below 90%. To see the missed lines, build it as its README shows and run:
 
 ```sh
-bloodwork packages/core packages/server packages/settings packages/db packages/ratelimit packages/mcp \
+bloodwork packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/mcp \
     --exclude packages/core/bench.blood --exclude packages/server/bench.blood
 ```
 
@@ -97,11 +98,13 @@ blood build docs.main -o bin/docs && bin/docs
 | `packages/server/` | serves an app over HTTP, with multiple processes and worker threads |
 | `packages/settings/` | settings from the environment and `.env` files |
 | `packages/db/` | deadlines, a circuit breaker, warnings and migrations for any `sql.Db` |
+| `packages/auth/` | login with Google, GitHub and other OpenID Connect providers |
 | `packages/ratelimit/` | limits on how often a visitor can call a route |
 | `packages/mcp/` | tools for AI agents, with the Model Context Protocol |
 | `examples/guide/` | the Blood samples in the documentation, with tests |
 | `examples/api/` | a JSON API built with annotations |
 | `examples/tasks/` | a task list with SQLite and sessions |
+| `examples/login/` | an account page with login, on PostgreSQL or SQLite |
 | `docs/` | the documentation: pages, theme and server |
 | `tools/` | programs for development: the documentation builder and the speed comparison |
 | `scripts/` | the checks: everything CI runs, end-to-end tests and installation |

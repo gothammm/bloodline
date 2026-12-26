@@ -108,7 +108,7 @@ Elixir gets this right with two small agreements: a plug is a function around a 
 | its tables | `bl.auth.migrations()` | Ecto migrations |
 | its background work, for the supervisor | `bl.jobs.worker()` | a child spec |
 | a health check for `/readyz` | `bl.db.health()` | |
-| its settings, as a struct | `bl.auth.Settings` | runtime config |
+| its settings, checked at startup | `bl.auth.config(url, providers)` | runtime config |
 | a pretend version for tests | `bl.auth.Fake` | the Ecto sandbox |
 
 So an app with login and jobs could look like this:
@@ -195,6 +195,7 @@ An adapter provides `sql.Db`, and a small service with `ping`, `stats` and `main
 - **Retry only what is safe** (done: `bl.db.Guard`). Reads and the start of a transaction, when the connection was lost. Never a write whose commit may have gone through. The breaker keeps retries from piling up.
 - **Look after connections** (decided against a background task). The pool already closes connections that are too old or idle when one is taken out, and `Guard` hides those that broke. An idle limit below that of a firewall covers connections that are dropped silently.
 - **Find mistakes** (done: `bl.db.Watch`). It logs slow statements, transactions that stay open too long or never end, and requests with too many statements, which exposes N+1 loops. The pool only lends a connection for one statement or one transaction, so these cover every connection that is held too long.
+- **SQLite on worker threads** (to do). A connection cannot be shared between threads, so an app with login opens the file for every request: about 5,000 requests per second, against 30,000 with the pool for PostgreSQL. It needs a pool of its own.
 - **Count connections across processes** (documented). The limit is per process, so an app divides what PostgreSQL allows by the number of its processes. Ten processes with ten connections each already reach the default of 100.
 - **SQLite as a serious choice** (done, with several processes). `sql.sqlite.Open` cannot be shared with worker threads, and does not need to be. Four processes that only write reach 13,000 transactions a second without losing an update, and 40 killed writers left the file intact. `scripts/database.sh` repeats a shorter version. With eight writers, single writes waited for up to 0.8 seconds.
 - **Migrations** for each package on its own, run by one process at a time (done: `bl.db.migrate`).
@@ -209,15 +210,15 @@ PostgreSQL and SQLite come first. MySQL needs a wire protocol client that Blood 
 
 ## Stage 3: login
 
+Built as `bl.auth`, with the example `examples/login` and the docs page "Login". Still open: a login with real Google and GitHub credentials, and a security review by somebody other than the author.
+
 Single sign-on is part of the framework. An app gives its Google and GitHub keys, and has a working login. It writes no OAuth code, no login routes and no session code.
 
-What using it could look like:
+Using it looks like this:
 
 ```text
-provide { bl.auth.Live(bl.auth.Config {
-    url: "https://app.example.com"
-    providers: [bl.auth.google(google_id, google_secret), bl.auth.github(github_id, github_secret)]
-}), ... }
+let config = bl.auth.config("https://app.example.com", [bl.auth.google(google_id, google_secret), bl.auth.github(github_id, github_secret)])?
+provide { bl.auth.Live(config), ... }
 
 let user = bl.auth.require_user(req)?     // in any handler: the current user, or 401
 ```
@@ -261,7 +262,7 @@ Google's ID token is signed with RS256. We get it straight from Google over HTTP
 
 **Done when**
 - a new app has a working login after adding two keys for a provider and no other login code
-- both providers work in the tasks example, on SQLite and PostgreSQL
+- both providers work in the example `examples/login`, on SQLite and PostgreSQL (done with pretend providers)
 - tests cover each attack above: a reused or foreign `state`, a wrong `aud`, `iss` or `nonce`, an expired token, an unverified email, a return address on another site
 - a provider that is slow or down gives a clear page, and does not slow down anyone else
 - somebody other than its author has reviewed the code for security

@@ -1,0 +1,87 @@
+namespace login
+
+// docs: login-settings
+@derive(config.Config)
+struct Settings {
+    /// The address people see. The providers send the browser back to it.
+    @config.Config(key: "URL")
+    url: str = "http://localhost:8080",
+    @config.Config(key: "GOOGLE_CLIENT_ID")
+    google_id: str = "",
+    @config.Config(key: "GOOGLE_CLIENT_SECRET")
+    google_secret: std.Redacted<str> = std.Redacted.new(""),
+    @config.Config(key: "GITHUB_CLIENT_ID")
+    github_id: str = "",
+    @config.Config(key: "GITHUB_CLIENT_SECRET")
+    github_secret: std.Redacted<str> = std.Redacted.new(""),
+    /// `postgres://...`, or the path of an SQLite file.
+    @config.Config(key: "DATABASE_URL")
+    database: str = "login.db",
+}
+// docs: end
+
+/// Only the providers that have a client id, so that one is enough to try the example.
+priv fn providers(settings: Settings) -> Vec<bl.auth.Provider> {
+    let all: Vec<bl.auth.Provider> = []
+    if settings.google_id != "" { all.push(bl.auth.google(settings.google_id, settings.google_secret)) }
+    if settings.github_id != "" { all.push(bl.auth.github(settings.github_id, settings.github_secret)) }
+    all
+}
+
+// docs: login-postgres
+/// What one request needs, with a connection from the pool.
+pub layer OnPostgres(pool: sql.pg.Pool, config: bl.auth.Config): bl.server.Worker needs {
+    bl.auth.Providers, bl.db.Breaker,
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio
+} {
+    fn respond(req: bl.Req) -> bl.Resp {
+        // The callback waits for the provider first, for up to 8 seconds, and needs the database afterwards.
+        let limit_ms = if req.path.starts_with("/auth/") { 10_000 } else { 2_000 }
+        provide {
+            bl.db.DeadlinePoll(bl.db.after_ms(limit_ms)), bl.db.DeadlineNet, sql.pg.Pooled(pool), bl.db.Guard
+            bl.Log.Stderr, bl.auth.SignUp.Anyone, bl.auth.Live(config), App(config)
+        } { bl.Web.respond(req) }
+    }
+}
+// docs: end
+
+// docs: login-sqlite
+/// The same with SQLite. A connection cannot be shared between threads, so each request opens the file.
+pub layer OnSqlite(path: str, config: bl.auth.Config): bl.server.Worker needs {
+    bl.auth.Providers, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio
+} {
+    fn respond(req: bl.Req) -> bl.Resp {
+        let done: Result<bl.Resp, sql.Error> = try {
+            provide {
+                sql.sqlite.Open(path, sql.sqlite.OpenOptions {})
+                bl.Log.Stderr, bl.auth.SignUp.Anyone, bl.auth.Live(config), App(config)
+            } { bl.Web.respond(req) }
+        }
+        match done { .Ok(resp) => resp, .Err(_) => bl.Fail.ServiceUnavailable.to_resp() }
+    }
+}
+// docs: end
+
+// docs: login-serve
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, config.Error } {
+    let settings = bl.settings.load<Settings>()?
+    let config = bl.auth.config(settings.url, providers(settings))?
+    let workers = bl.server.Workers { threads: 8 }
+
+    provide { bl.Log.Stderr, std.tasks.PoolTasks, bl.auth.Providers.Live(4) } {
+        if settings.database.starts_with("postgres") {
+            let pool = sql.pg.Pool.open_url(settings.database)?
+            defer sql.pg.Pool.close(move pool)
+            provide { sql.pg.Pooled(pool) } { let _ = bl.db.migrate([bl.auth.migrations()])? }
+            provide { bl.db.Breaker.Live(bl.db.BreakerOptions {}), OnPostgres(pool, config) } {
+                bl.server.serve_workers_on([127, 0, 0, 1], 8080, workers, bl.server.Limits {})?
+            }
+        } else {
+            provide { sql.sqlite.Open(settings.database, sql.sqlite.OpenOptions {}) } { let _ = bl.db.migrate([bl.auth.migrations()])? }
+            provide { OnSqlite(settings.database, config) } {
+                bl.server.serve_workers_on([127, 0, 0, 1], 8080, workers, bl.server.Limits {})?
+            }
+        }
+    }
+}
+// docs: end

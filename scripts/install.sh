@@ -36,6 +36,7 @@ Package {
         Dep { name: "bl.server", $(from_repo server), caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.settings", $(from_repo settings), caps: [.Env, .Fs, .Stdio] }
         Dep { name: "bl.db", $(from_repo db), caps: [.Clock, .Net] }
+        Dep { name: "bl.auth", $(from_repo auth), caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.ratelimit", $(from_repo ratelimit), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.mcp", $(from_repo mcp), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "mcp", source: .Blood }
@@ -64,6 +65,8 @@ pub layer App: bl.Web { fn respond(_req: bl.Req) -> bl.Resp { bl.Resp.text(200, 
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict, config.Error } {
     let settings = bl.settings.load<Settings>()?
     provide { bl.db.Breaker.Live(bl.db.BreakerOptions {}) } { assert !bl.db.Breaker.is_open() }
+    let auth = bl.auth.config("http://localhost:8080", [bl.auth.github("id", std.Redacted.new("secret"))])?
+    assert auth.session_days == 30
     provide { bl.ratelimit.Off } { bl.ratelimit.require(bl.ratelimit.Rule { name: "all", burst: 1, per_minute: 1 }, "ann") ?? () }
     let tools = mcp.Catalog.new() catch { _ => return }
     let _ = try bl.mcp.respond(bl.Req.get("/"), bl.mcp.Server { name: "app", version: "1" }, move tools) { _ => .Unknown }

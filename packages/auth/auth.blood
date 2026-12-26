@@ -1,0 +1,125 @@
+/// Login for a Bloodline app:
+///
+///   bl.auth.routes(req) { req =>
+///       bl.recover(try handle(req))   // calls bl.auth.require_user(req)?
+///   }
+namespace bl.auth
+
+/// Answers the routes of this package and recognizes who sends a request.
+pub service Auth {
+    /// The answer to a request for `/auth/...`, or nothing if the path is not one of this package.
+    fn respond(req: bl.Req) -> Option<bl.Resp>
+    /// Whose session the request belongs to.
+    fn session(req: bl.Req) -> Option<bl.Session> fails { bl.Fail }
+}
+
+/// Decides who may open an account, and hears about each new one.
+pub service SignUp default SignUp.Anyone {
+    /// Called for a person without an account. `person.email` is empty if it is not confirmed.
+    fn allow(person: Person) -> bool
+    /// Called once, after the account was created.
+    fn created(user: User)
+}
+
+/// Everyone who can log in with a provider may open an account.
+pub layer SignUp.Anyone: SignUp {
+    fn allow(_person: Person) -> bool { true }
+    fn created(_user: User) {}
+}
+
+/// Only people who already have an account can log in.
+pub layer SignUp.Nobody: SignUp {
+    fn allow(_person: Person) -> bool { false }
+    fn created(_user: User) {}
+}
+
+/// Every session of this package has an id that starts with this. `require_user` checks it, so
+/// that a session of `bl.sessions`, whose data the app chooses, is never taken for a login.
+priv const SESSION_ID: str = "bl.auth:"
+
+/// Login with the providers in `config`, and accounts in the app's database.
+pub layer Live(config: Config): Auth needs { sql.Db, Providers, SignUp, bl.Log, std.sys.Clock, std.sys.Random } {
+    fn respond(req: bl.Req) -> Option<bl.Resp> { answer(config, req) }
+
+    fn session(req: bl.Req) -> Option<bl.Session> fails { bl.Fail } {
+        let token = req.cookie(session_cookie(config)) ?? return .None
+        let user = session_user(token, config.session_days)?
+        let .Some(u) = user else { return .None }
+        .Some(session_of(token, u))
+    }
+}
+
+priv fn session_of(token: str, user: User) -> bl.Session { bl.Session { id: "$SESSION_ID$token", data: std.json.encode(user) } }
+
+/// Answers `/auth/...`, and passes every other request on with its session in `req.session`. It
+/// takes the place of `bl.sessions`, and `bl.require_csrf` works with it.
+///
+/// If the database cannot say whose session it is, the request is a 503. Treating the user as
+/// logged out instead would show them the wrong page.
+pub fn routes(req: bl.Req, next: bl.Req -> bl.Resp from { next }) -> bl.Resp needs { Auth } {
+    let session = Auth.session(req) catch { e => return e.to_resp().with_header("cache-control", "no-store") }
+    let known = bl.Req { session, ..req.clone() }
+    if req.path.starts_with("/auth/") {
+        if Auth.respond(known) is .Some(resp) {
+            // The address of a callback contains a code, and the pages depend on who asks.
+            return resp.clone().with_header("cache-control", "no-store").with_header("referrer-policy", "no-referrer")
+        }
+    }
+    next(known)
+}
+
+/// The user who sent the request, if they are logged in.
+pub fn user(req: bl.Req) -> Option<User> {
+    let .Some(session) = req.session else { return .None }
+    if !session.id.starts_with(SESSION_ID) { return .None }
+    let found = std.json.decode<User>(session.data) ?? return .None
+    .Some(found)
+}
+
+/// The user who sent the request, or 401.
+pub fn require_user(req: bl.Req) -> User fails { bl.Fail } {
+    let .Some(found) = user(req) else { fail .Unauthorized }
+    found
+}
+
+/// The user who sent the request: 401 without a login, and 403 with another role.
+pub fn require_role(req: bl.Req, role: str) -> User fails { bl.Fail } {
+    let found = require_user(req)?
+    if role == "" || found.role != role { fail .Forbidden }
+    found
+}
+
+/// Sends a browser to the login page, and back to this page afterwards.
+pub fn to_login(config: Config, req: bl.Req) -> bl.Resp {
+    let target = if req.raw_query == "" { req.path.clone() } else { "${req.path}?${req.raw_query}" }
+    // Only a page can be opened again. The browser would not repeat a form.
+    let back = if req.method == "GET" { local_path(target) } else { "/" }
+    redirect("${config.url}${config.login_path}?${query([("return_to", back)])}")
+}
+
+priv fn redirect(to: str) -> bl.Resp { bl.Resp.empty(303).with_header("location", to) }
+
+/// The path if it leads to this app, and `/` for anything else. Browsers read `//host` and `/\host`
+/// as the address of another server, and drop tabs and line breaks before they look.
+priv fn local_path(path: str) -> str {
+    if !path.starts_with("/") || path.starts_with("//") || path.len() > 2_000 { return "/" }
+    for b in std.bytes.of_str(path) { if b <= 32 || b == 92 || b >= 127 { return "/" } }
+    path.clone()
+}
+
+priv fn start_path(provider: str, return_to: str) -> str {
+    if return_to == "/" { "/auth/$provider" } else { "/auth/$provider?${query([("return_to", return_to.clone())])}" }
+}
+
+// Cookies. The prefix `__Host-` keeps other subdomains from setting them, and needs HTTPS.
+
+priv fn session_cookie(config: Config) -> str { if is_https(config) { "__Host-bl_auth" } else { "bl_auth" } }
+
+priv fn attempt_cookie(config: Config) -> str { if is_https(config) { "__Host-bl_auth_login" } else { "bl_auth_login" } }
+
+/// `SameSite=Lax` and not `Strict`, because the browser comes back from another site.
+priv fn set_cookie(move resp: bl.Resp, config: Config, name: str, value: str, max_age: i64) -> bl.Resp {
+    let secure = if is_https(config) { "; Secure" } else { "" }
+    resp.with_added_header("set-cookie", "$name=$value; Path=/; HttpOnly$secure; SameSite=Lax; Max-Age=$max_age")
+}
+

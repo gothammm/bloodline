@@ -1,0 +1,168 @@
+/// The routes: login page, start, callback, connecting a second provider, and logout.
+namespace bl.auth
+
+/// What the routes use.
+pub bundle Uses = { sql.Db, Providers, SignUp, bl.Log, std.sys.Clock, std.sys.Random }
+
+@derive(Copy)
+priv enum Route { Login, Logout, Connect, Start, Callback }
+
+priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
+    .get("/auth/login", .Login)
+    .post("/auth/logout", .Logout)
+    .post("/auth/connect/{provider}", .Connect)
+    .get("/auth/{provider}", .Start)
+    .get("/auth/{provider}/callback", .Callback)
+
+/// A path that is not listed, or names a provider that is not configured, is left to the app.
+priv fn answer(config: Config, req: bl.Req) -> Option<bl.Resp> needs { Uses } {
+    let (route, r) = ROUTES.resolve(req) catch {
+        bl.Fail.NotFound => return .None
+        e => return .Some(e.to_resp())
+    }
+    let resp = match route {
+        // An app with a login page of its own can use this address for it.
+        .Login => {
+            if config.login_path != "/auth/login" { return .None }
+            login_page(config, local_path(r.query("return_to") ?? "/"))
+        }
+        .Logout => bl.recover(try logout(config, r))
+        .Connect | .Start | .Callback => {
+            let .Some(p) = provider_named(config, r.param("provider") ?? "") else { return .None }
+            match route {
+                .Connect => bl.recover(try connect(config, p, r))
+                // The router accepts HEAD wherever it accepts GET, but these two change something.
+                _ if r.method != "GET" => bl.Fail.MethodNotAllowed("GET").to_resp()
+                .Start => or_page(config, p, try start(config, p, local_path(r.query("return_to") ?? "/"), ""))
+                _ => come_back(config, p, r)
+            }
+        }
+    }
+    .Some(resp)
+}
+
+/// People see these answers in their browser, so a failure is a page and not JSON.
+priv fn or_page(config: Config, p: Provider, move result: Result<bl.Resp, bl.Fail>) -> bl.Resp {
+    match result {
+        .Ok(resp) => resp
+        .Err(failure) => failed(config, p, failure)
+    }
+}
+
+/// Sends the browser to the provider. `user_id` is empty for a login.
+priv fn start(config: Config, p: Provider, return_to: str, user_id: str) -> bl.Resp needs { sql.Db, std.sys.Clock, std.sys.Random } fails { bl.Fail } {
+    let key = start_attempt(p.name, return_to, user_id)?
+    let challenge = std.enc.base64_str(std.crypto.sha256(derived(key, "verifier")), .UrlNoPad)
+    let pairs: Vec<(str, str)> = [
+        ("client_id", p.client_id.clone())
+        ("redirect_uri", callback_url(config, p.name))
+        ("response_type", "code")
+        ("scope", p.scopes.clone())
+        ("state", derived(key, "state"))
+        ("code_challenge", challenge)
+        ("code_challenge_method", "S256")
+    ]
+    if p.kind is .Oidc { domain, .. } {
+        pairs.push(("nonce", derived(key, "nonce")))
+        if domain != "" { pairs.push(("hd", domain.clone())) }
+    }
+    set_cookie(redirect("${p.authorize_url}?${query(pairs)}"), config, attempt_cookie(config), key, ATTEMPT_S)
+}
+
+priv fn expired(config: Config) -> bl.Resp {
+    problem(config, 400, "This login has expired", "It was started too long ago, in another browser or tab, or it was already used. Please start again.")
+}
+
+/// The provider has sent the browser back.
+priv fn come_back(config: Config, p: Provider, req: bl.Req) -> bl.Resp needs { Uses } {
+    let key = req.cookie(attempt_cookie(config)) ?? ""
+    // Without the cookie, somebody else started this login and sent the address on: whoever opens it
+    // would be logged in as them. A wrong state must not end the login that is really in progress.
+    if !is_secret(key) || !std.crypto.ct_eq(req.query("state") ?? "", derived(key, "state")) { return expired(config) }
+    // From here on the attempt is over, whatever comes of it.
+    set_cookie(or_page(config, p, try finish(config, p, req, key)), config, attempt_cookie(config), "", 0)
+}
+
+priv fn finish(config: Config, p: Provider, req: bl.Req, key: str) -> bl.Resp needs { Uses } fails { bl.Fail } {
+    let attempt = take_attempt(key, p.name)?
+    let .Some(a) = attempt else { return expired(config) }
+
+    let code = req.query("code") ?? ""
+    if code == "" {
+        return problem(config, 400, "You are not logged in", "The login at ${escape(p.label)} was cancelled.")
+    }
+    let person = ask(config, p, code, key)?
+    if a.user_id != "" { return finish_connect(config, p, req, a, person)? }
+
+    match account(person)? {
+        .User(u) => log_in(config, req, u, a.return_to)?
+        .EmailTaken => problem(config, 409, "You already have an account", "It was opened with another login. Use that one, and connect ${escape(p.label)} afterwards.")
+        .Nobody => fail .Forbidden
+    }
+}
+
+/// The account of this person, which is opened if they may have one.
+priv fn account(person: Person) -> Found needs { Uses } fails { bl.Fail } {
+    let found = find_person(person) catch { e => fail db_failure(e) }
+    if !(found is .Nobody) { return found }
+    if !SignUp.allow(person) { return .Nobody }
+    let bytes = std.sys.Random.bytes(16) catch { _ => fail .Internal }
+    let added = try add_user(person, std.enc.hex_str(bytes), now_s())
+    if added is .Ok(u) { SignUp.created(u); return .User(u.clone()) }
+    if added is .Err(e) { if !(e is .UniqueViolation) { fail db_failure(e) } }
+    // The same person finished two logins at once, and the other one was faster.
+    find_person(person) catch { e => fail db_failure(e) }
+}
+
+/// Starts a new session at every login, so that one that was planted before is worth nothing.
+priv fn log_in(config: Config, req: bl.Req, u: User, return_to: str) -> bl.Resp needs { sql.Db, std.sys.Clock, std.sys.Random } fails { bl.Fail } {
+    let token = start_session(u.id, req.header("user-agent") ?? "", config.session_days)?
+    if user(req) is .Some(before) { if this_device(req) is .Some(id) { log_out(before.id, id) ?? () } }
+    set_cookie(redirect("${config.url}$return_to"), config, session_cookie(config), token, config.session_days * DAY_S)
+}
+
+/// 403 unless the request has the token of its session, in `x-csrf-token` or in the form.
+priv fn require_token(req: bl.Req) fails { bl.Fail } {
+    let .Some(session) = req.session else { fail .Unauthorized }
+    let sent = req.header("x-csrf-token") ?? form_field(req, "csrf_token")
+    if !std.crypto.ct_eq(sent, bl.csrf_token(session)) { fail .Forbidden }
+}
+
+priv fn form_field(req: bl.Req, name: str) -> str {
+    // A form has the format of a query.
+    bl.Req { raw_query: req.body.clone(), ..bl.Req {} }.query(name) ?? ""
+}
+
+/// Adds another provider to the account that is logged in. It needs the token, because otherwise
+/// another site could connect a login of its own choice.
+priv fn connect(config: Config, p: Provider, req: bl.Req) -> bl.Resp needs { sql.Db, std.sys.Clock, std.sys.Random } fails { bl.Fail } {
+    let me = require_user(req)?
+    require_token(req)?
+    start(config, p, local_path(req.query("return_to") ?? form_field(req, "return_to")), me.id)?
+}
+
+priv fn finish_connect(config: Config, p: Provider, req: bl.Req, a: Attempt, person: Person) -> bl.Resp needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    // They may have logged out, or logged in as somebody else, in the meantime.
+    let me = user(req) ?? return expired(config)
+    if me.id != a.user_id { return expired(config) }
+    let back = redirect("${config.url}${a.return_to}")
+    match (try add_identity(me.id, person, now_s())) {
+        .Ok(_) => back
+        .Err(.UniqueViolation) => {
+            let owner = find_person(person) catch { e => fail db_failure(e) }
+            if owner is .User(u) { if u.id == me.id { return back } }
+            problem(config, 409, "This account cannot be connected", "This ${escape(p.label)} account belongs to somebody else here, or you have already connected another one.")
+        }
+        .Err(e) => fail db_failure(e)
+    }
+}
+
+/// `POST /auth/logout`, and `POST /auth/logout?everywhere=1` for every browser.
+priv fn logout(config: Config, req: bl.Req) -> bl.Resp needs { sql.Db } fails { bl.Fail } {
+    let me = require_user(req)?
+    require_token(req)?
+    if req.query("everywhere") is .Some(_) { log_out_everywhere(me.id)? } else { log_out(me.id, this_device(req) ?? "") ?? () }
+    // A script gets an empty answer, and a form gets the next page.
+    let resp = if req.header("x-csrf-token") is .Some(_) { bl.Resp.empty(204) } else { redirect("${config.url}/") }
+    set_cookie(resp, config, session_cookie(config), "", 0)
+}
