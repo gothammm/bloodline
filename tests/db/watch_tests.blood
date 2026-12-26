@@ -1,0 +1,104 @@
+namespace dbtrial
+
+/// A database whose statements take 300 ms and whose transactions have the ids 1, 2, ...
+priv layer Slow: sql.Db needs { std.sys.Clock } {
+    let last: std.cell.Cell<u64> = std.cell.Cell.new(0u64)
+    fn dialect() -> sql.Dialect { .Sqlite }
+    fn run(_tx: sql.TxScope, _kind: sql.BatchKind, s: str, _params: [sql.Val], _id: u64) -> sql.BatchOut fails { sql.Error } {
+        std.sys.Clock.sleep(std.time.millis(300))
+        if s == "broken" { fail .Connection }
+        .Exec { changes: 1 }
+    }
+    fn exec_script(_s: str) fails { sql.Error } { std.sys.Clock.sleep(std.time.millis(300)) }
+    fn begin(_mode: sql.TxMode) -> u64 fails { sql.Error } { last.set(last.get() + 1); last.get() }
+    fn commit(_id: u64) fails { sql.Error } {}
+    fn rollback(_id: u64) fails { sql.Error } {}
+}
+
+/// One request: each step is a statement, except for the names below.
+priv fn request(steps: Vec<str>) needs { sql.Db } fails { sql.Error } {
+    let id: u64 = 0
+    for step in steps {
+        match step {
+            "begin" => id = sql.Db.begin(.Deferred)?
+            "commit" => sql.Db.commit(id)?
+            "rollback" => sql.Db.rollback(id)?
+            "script" => sql.exec_script("script")?
+            "batch" => {
+                let ops = [
+                    sql.BatchOp { kind: .Exec, sql: "first", params: [], stmt_id: 0 }
+                    sql.BatchOp { kind: .Exec, sql: "second", params: [], stmt_id: 0 }
+                ]
+                let _ = sql.Db.run_batch(.Auto, ops)?
+            }
+            _ => { let _ = sql.exec(step, [.Text("secret")])? }
+        }
+    }
+}
+
+/// The warnings that a request with these limits causes.
+priv fn warnings(options: bl.db.WatchOptions, steps: Vec<str>) -> Vec<str> needs { sql.Db, std.sys.Clock, std.Log } {
+    let ring = log.Ring.Buffer.new(100)
+    provide { log.Ring(ring), bl.db.Watch("GET /notes", options) } { let _ = try request(steps) }
+    let found: Vec<str> = []
+    for r in log.Ring.Buffer.drain(ring) {
+        let text = r.msg.clone()
+        for f in r.fields {
+            match f.value { .Str(v) => text.push(" ${f.key}=$v"), .Uint(v) => text.push(" ${f.key}=$v"), _ => {} }
+        }
+        found.push(text)
+    }
+    log.Ring.Buffer.close(move ring)
+    found
+}
+
+priv const QUIET: bl.db.WatchOptions = bl.db.WatchOptions { statement_ms: 10_000, transaction_ms: 10_000, statements: 100 }
+
+test "nothing is reported within the limits" {
+    provide { std.sim.SimClockStore(), std.sim.SimClock, std.Log.Null, Slow } {
+        assert warnings(QUIET, ["one", "begin", "two", "commit", "batch", "script"]).is_empty()
+    }
+}
+
+test "a slow statement is reported, also when it fails, without its parameters" {
+    provide { std.sim.SimClockStore(), std.sim.SimClock, std.Log.Null, Slow } {
+        let limit = bl.db.WatchOptions { statement_ms: 300, ..QUIET }
+        assert warnings(limit, ["one", "script", "broken"]) == [
+            "slow statement request=GET /notes elapsed_ms=300 sql=one"
+            "slow statement request=GET /notes elapsed_ms=300 sql=script"
+            "slow statement request=GET /notes elapsed_ms=300 sql=broken"
+        ]
+        assert warnings(bl.db.WatchOptions { statement_ms: 301, ..QUIET }, ["one"]).is_empty()
+    }
+}
+
+test "a query in a loop is reported once" {
+    provide { std.sim.SimClockStore(), std.sim.SimClock, std.Log.Null, Slow } {
+        let limit = bl.db.WatchOptions { statements: 3, ..QUIET }
+        assert warnings(limit, ["list", "each", "each"]).is_empty()
+        assert warnings(limit, ["list", "each", "each", "each", "each", "each"]) == ["too many statements in one request request=GET /notes limit=3 sql=each"]
+    }
+}
+
+test "a batch counts as one statement" {
+    provide { std.sim.SimClockStore(), std.sim.SimClock, std.Log.Null, Slow } {
+        assert warnings(bl.db.WatchOptions { statements: 1, ..QUIET }, ["batch"]).is_empty()
+        assert warnings(bl.db.WatchOptions { statement_ms: 600, ..QUIET }, ["batch"]) == ["slow statement request=GET /notes elapsed_ms=600 sql=first"]
+    }
+}
+
+test "a long transaction is reported, however it ends" {
+    provide { std.sim.SimClockStore(), std.sim.SimClock, std.Log.Null, Slow } {
+        let limit = bl.db.WatchOptions { transaction_ms: 600, ..QUIET }
+        let expected = ["long transaction request=GET /notes elapsed_ms=600"]
+        assert warnings(limit, ["begin", "one", "two", "commit"]) == expected
+        assert warnings(limit, ["begin", "one", "two", "rollback"]) == expected
+        assert warnings(limit, ["begin", "one", "commit", "two"]).is_empty()
+    }
+}
+
+test "a transaction that never ends is reported when the request ends" {
+    provide { std.sim.SimClockStore(), std.sim.SimClock, std.Log.Null, Slow } {
+        assert warnings(QUIET, ["begin", "one"]) == ["transaction was not ended request=GET /notes elapsed_ms=300"]
+    }
+}

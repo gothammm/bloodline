@@ -1,5 +1,5 @@
 title: Databases
-lead: Add deadlines, a circuit breaker and migrations to any database that implements sql.Db.
+lead: Add deadlines, a circuit breaker, warnings and migrations to any database that implements sql.Db.
 
 Blood includes the clients: `sql.pg` for PostgreSQL, with a connection pool, and `sql.sqlite` for SQLite. Both implement the service `sql.Db`, so handlers do not depend on either. `bl.db` adds what a server needs around them. It only relies on `sql.Db` and on the network services of the standard library, and works with other clients too.
 
@@ -69,6 +69,26 @@ When a database restarts, the pool still holds connections that no longer work. 
 - Writes are never repeated, since the database may have applied them before the connection was lost.
 - Statements inside a transaction are not repeated. Use `sql.tx_retry` for a transaction that can run again as a whole.
 - A read is a statement outside a transaction that starts with `SELECT`. A query that starts with `WITH` is not repeated, because it can contain a write. If a `SELECT` calls a function with side effects, run it with `sql.exec`.
+
+## Warnings
+
+`Watch` logs database use that is harmless in development and becomes a problem under load. Provide it for each request, after `Guard`. Its first argument names the request in the log.
+
+| Warning | Default limit | Usual cause |
+|---|---|---|
+| `slow statement` | `statement_ms: 200` | a missing index, or no free connection in the pool |
+| `long transaction` | `transaction_ms: 1_000` | a call to another service inside a transaction, which holds a connection and its locks |
+| `too many statements in one request` | `statements: 30` | a query in a loop (N+1). Use a join, `= ANY($1)` or `sql.Batch` instead |
+| `transaction was not ended` | none | `sql.Db.begin` without a `commit` or `rollback`. Use `sql.tx`, which always ends it |
+
+```text
+2026-12-26T09:32:19.501875Z WARN  bl.db: slow statement request="GET /notes" elapsed_ms=302 sql="SELECT id, body FROM notes ORDER BY id LIMIT 50"
+```
+
+- Warnings contain the text of the statement, but never its parameters. Pass values as parameters, not as part of the text.
+- The time of a statement includes waiting for a connection and any retries by `Guard`.
+- A batch counts as one statement.
+- Warnings are written to the standard log service `std.Log`, which discards everything by default. Blood's `log` package has layers that write to standard error, to a file or to OpenTelemetry. The example above uses `log.Stderr`.
 
 ## Migrations
 

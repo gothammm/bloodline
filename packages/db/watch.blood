@@ -1,0 +1,104 @@
+/// Reports database use that works in development and becomes a problem under load.
+namespace bl.db
+
+@derive(Copy)
+pub struct WatchOptions {
+    /// Report a statement that takes at least this long, in milliseconds.
+    pub statement_ms: u64 = 200
+    /// Report a transaction that is open for at least this long, in milliseconds.
+    pub transaction_ms: u64 = 1_000
+    /// Report a request that runs more statements than this.
+    pub statements: u64 = 30
+}
+
+/// A transaction that has begun and not ended.
+@derive(Copy)
+priv struct Open { id: u64, since: u64 }
+
+priv const TARGET: str = "bl.db"
+
+priv fn ms_since(start: u64) -> u64 needs { std.sys.Clock } { std.sys.Clock.now().saturating_sub(start) / 1_000_000 }
+
+/// Counts a statement. The one that goes over the limit is reported, because in a request that
+/// queries in a loop it is almost always the one in the loop.
+priv fn count(ran: std.cell.Cell<u64>, request: str, statement: str, options: WatchOptions) needs { std.Log } {
+    ran.set(ran.get() + 1)
+    if ran.get() != options.statements + 1 { return }
+    std.Log.log(.Warn, TARGET, "too many statements in one request", [.Str("request", request), .Uint("limit", options.statements), .Str("sql", statement)])
+}
+
+priv fn check_time(start: u64, request: str, statement: str, options: WatchOptions) needs { std.sys.Clock, std.Log } {
+    let took = ms_since(start)
+    if took < options.statement_ms { return }
+    std.Log.log(.Warn, TARGET, "slow statement", [.Str("request", request), .Uint("elapsed_ms", took), .Str("sql", statement)])
+}
+
+priv fn end(open: std.cell.Cell<Option<Open>>, id: u64, request: str, options: WatchOptions) needs { std.sys.Clock, std.Log } {
+    let .Some(tx) = open.get() else { return }
+    if tx.id != id { return }
+    open.set(.None)
+    let took = ms_since(tx.since)
+    if took < options.transaction_ms { return }
+    std.Log.log(.Warn, TARGET, "long transaction", [.Str("request", request), .Uint("elapsed_ms", took)])
+}
+
+priv fn check_ended(open: std.cell.Cell<Option<Open>>, request: str) needs { std.sys.Clock, std.Log } {
+    let .Some(tx) = open.get() else { return }
+    std.Log.log(.Error, TARGET, "transaction was not ended", [.Str("request", request), .Uint("elapsed_ms", ms_since(tx.since))])
+}
+
+/// Wraps any `sql.Db` for one request, and writes a warning to `std.Log` for:
+///   - a statement that takes too long, including the wait for a connection
+///   - a transaction that stays open too long, and with it holds a connection and its locks
+///   - more statements than expected, which usually means a query in a loop
+///   - a transaction that is still open when the request ends
+///
+/// `request` names the request in each warning. Parameters are never logged, but the text of a
+/// statement is. A batch counts as one statement. With several transactions open at once, only the
+/// first is timed.
+pub layer Watch(request: str, options: WatchOptions): sql.Db needs { sql.Db, std.sys.Clock, std.Log } {
+    let ran: std.cell.Cell<u64> = std.cell.Cell.new(0u64)
+    let open: std.cell.Cell<Option<Open>> = std.cell.Cell.new<Option<Open>>(.None)
+    defer check_ended(open, request)
+
+    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        count(ran, request, s, options)
+        let start = std.sys.Clock.now()
+        defer check_time(start, request, s, options)
+        sql.Db.run(tx, kind, s, params, stmt_id)?
+    }
+
+    fn run_batch(tx: sql.TxScope, ops: [sql.BatchOp]) -> Vec<sql.BatchOut> fails { sql.Error } {
+        // A batch is reported with the text of its first statement.
+        let first: view str = if ops.len() > 0 { ops[0].sql } else { "" }
+        count(ran, request, first, options)
+        let start = std.sys.Clock.now()
+        defer check_time(start, request, first, options)
+        sql.Db.run_batch(tx, ops)?
+    }
+
+    fn exec_script(s: str) fails { sql.Error } {
+        count(ran, request, s, options)
+        let start = std.sys.Clock.now()
+        defer check_time(start, request, s, options)
+        sql.Db.exec_script(s)?
+    }
+
+    fn begin(mode: sql.TxMode) -> u64 fails { sql.Error } {
+        let id = sql.Db.begin(mode)?
+        if open.get() is .None { open.set(.Some(Open { id, since: std.sys.Clock.now() })) }
+        id
+    }
+
+    fn commit(tx_id: u64) fails { sql.Error } {
+        // After a failed commit the caller still rolls back.
+        sql.Db.commit(tx_id)?
+        end(open, tx_id, request, options)
+    }
+
+    fn rollback(tx_id: u64) fails { sql.Error } {
+        defer end(open, tx_id, request, options)
+        sql.Db.rollback(tx_id)?
+    }
+    ..
+}

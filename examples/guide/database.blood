@@ -40,13 +40,13 @@ priv fn migrations() -> Vec<bl.db.Migrations> {
 // docs: database-layer
 pub layer PerRequest(pool: sql.pg.Pool): bl.server.Worker needs {
     bl.db.Breaker,
-    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio
+    std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, std.Log
 } {
     fn respond(req: bl.Req) -> bl.Resp {
         provide {
             bl.Log.Stderr
             bl.db.DeadlinePoll(bl.db.after_ms(2_000)), bl.db.DeadlineNet
-            sql.pg.Pooled(pool), bl.db.Guard
+            sql.pg.Pooled(pool), bl.db.Guard, bl.db.Watch("${req.method} ${req.path}", bl.db.WatchOptions {})
             Notes
         } {
             bl.access_log(req) { r => bl.Web.respond(r) }
@@ -63,7 +63,10 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error } {
 
     provide { sql.pg.Pooled(pool) } { let _ = bl.db.migrate(migrations())? }
 
-    provide { bl.Log.Stderr, std.tasks.PoolTasks, bl.db.Breaker.Live(bl.db.BreakerOptions {}), PerRequest(pool) } {
+    provide {
+        bl.Log.Stderr, std.Log.Null, log.Stderr(log.Stderr.Config {})
+        std.tasks.PoolTasks, bl.db.Breaker.Live(bl.db.BreakerOptions {}), PerRequest(pool)
+    } {
         bl.server.serve_workers_on([127, 0, 0, 1], 8080, bl.server.Workers {}, bl.server.Limits {})?
     }
 }
