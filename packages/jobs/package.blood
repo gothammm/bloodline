@@ -1,0 +1,10 @@
+/// Background jobs that are kept in the app's own database.
+Package {
+    name: "bl.jobs"
+    version: "0.3.0"
+    caps: [.Clock, .Net, .Random, .Scheduler]
+    deps: [
+        Dep { name: "bl.db", caps: [.Clock, .Net, .Scheduler] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+}

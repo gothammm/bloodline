@@ -1,0 +1,198 @@
+namespace bl.jobs
+
+/// A kind of work that is done later. Implement it for an enum with one variant for each job, so
+/// that a handler which leaves one out does not compile.
+pub trait Job {
+    /// The queue of these jobs. Jobs of different types need different queues.
+    fn queue() -> str
+}
+
+/// The tables of this package, for `bl.db.migrate`.
+pub fn migrations() -> bl.db.Migrations {
+    bl.db.Migrations {
+        owner: "bl_jobs"
+        list: [
+            sql.Migration {
+                version: 1
+                name: "jobs"
+                up: "CREATE TABLE bl_jobs (id TEXT PRIMARY KEY, queue TEXT NOT NULL, payload TEXT NOT NULL, priority BIGINT NOT NULL, run_at_ms BIGINT NOT NULL, attempts BIGINT NOT NULL, max_attempts BIGINT NOT NULL, lease_until_ms BIGINT NOT NULL, lease_id TEXT NOT NULL, failed BIGINT NOT NULL, last_error TEXT NOT NULL, unique_key TEXT, created_ms BIGINT NOT NULL, UNIQUE (queue, unique_key)); CREATE INDEX bl_jobs_next ON bl_jobs (queue, failed, priority DESC, run_at_ms, id)"
+            }
+        ]
+    }
+}
+
+priv fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+/// How a job is added.
+pub struct PushOptions {
+    /// The job does not start before this many milliseconds have passed.
+    pub delay_ms: i64 = 0
+    /// Jobs with a higher priority start first.
+    pub priority: i64 = 0
+    /// How often the job is tried before it is set aside as failed.
+    pub max_attempts: i64 = 20
+    /// While a job with this key waits in the queue, another one with the same key is not added.
+    pub unique_key: Option<str> = .None
+}
+
+/// Adds a job that starts as soon as a worker is free. Inside a transaction, the job exists only
+/// if the transaction commits.
+pub fn push<J: Job + std.Json>(job: J) -> bool needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    push_with<J>(job, PushOptions {})?
+}
+
+/// Adds a job. Returns `false` if a job with the same `unique_key` already waits.
+pub fn push_with<J: Job + std.Json>(job: J, options: PushOptions) -> bool needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let now = now_ms()
+    let noise = std.sys.Random.bytes(8) catch { _ => fail .Internal }
+    // The time comes first, so that jobs of the same priority and time start in the order they were added.
+    let stamp = "${std.sys.Clock.wall().ns}"
+    while stamp.len() < 20 { stamp = "0$stamp" }
+    let id = "$stamp${std.enc.hex_str(noise)}"
+    let key: sql.Val = match options.unique_key { .Some(k) => sql.text(k), .None => .Null }
+    let added = sql.exec(
+        "INSERT INTO bl_jobs (id, queue, payload, priority, run_at_ms, attempts, max_attempts, lease_until_ms, lease_id, failed, last_error, unique_key, created_ms) VALUES (?, ?, ?, ?, ?, 0, ?, 0, '', 0, '', ?, ?) ON CONFLICT (queue, unique_key) DO NOTHING",
+        [sql.text(id), sql.text(Job.queue<J>()), sql.text(std.json.encode(job)), sql.int(options.priority), sql.int(now + options.delay_ms), sql.int(options.max_attempts), key, sql.int(now)]
+    )?
+    added == 1
+}
+
+/// How a worker runs jobs.
+@derive(Copy)
+pub struct WorkOptions {
+    /// Jobs that are borrowed at once.
+    pub batch: i64 = 10
+    /// How long a job is borrowed for. If the worker dies, another one starts the job after this
+    /// time. A job that runs longer is started a second time.
+    pub lease_ms: i64 = 300_000
+    /// How long a worker waits when the queue is empty.
+    pub poll_ms: i64 = 1_000
+    /// The wait before the second attempt. It doubles with each attempt.
+    pub backoff_ms: i64 = 1_000
+    /// The longest wait between two attempts.
+    pub max_backoff_ms: i64 = 3_600_000
+}
+
+@derive(sql.Row)
+priv struct Taken { id: str, payload: str, attempts: i64, max_attempts: i64, priority: i64, run_at_ms: i64 }
+
+priv const DUE: str = "WHERE queue = ? AND failed = 0 AND run_at_ms <= ? AND lease_until_ms <= ?"
+
+/// Borrows the next jobs. PostgreSQL does it in one statement that passes over the rows another
+/// worker is borrowing. SQLite has one writer at a time, so it selects and marks them in one
+/// transaction. Blood's SQLite reads the whole table for an `UPDATE` with a subquery, and sorts the
+/// whole queue for an `ORDER BY` next to other conditions. So the rows are read from the index
+/// `bl_jobs_next`, which has them in the order in which they start.
+priv fn take(queue: str, lease: str, now: i64, options: WorkOptions) -> Vec<Taken> needs { sql.Db } fails { sql.Error } {
+    if sql.Db.dialect() is .Postgres {
+        return sql.returning_all<Taken>(
+            "UPDATE bl_jobs SET lease_until_ms = ?, lease_id = ?, attempts = attempts + 1 WHERE id IN (SELECT id FROM bl_jobs $DUE ORDER BY priority DESC, run_at_ms, id LIMIT ? FOR UPDATE SKIP LOCKED) RETURNING id, payload, attempts, max_attempts, priority, run_at_ms",
+            [sql.int(now + options.lease_ms), sql.text(lease), sql.text(queue), sql.int(now), sql.int(now), sql.int(options.batch)]
+        )?
+    }
+    sql.tx_write() { mut t =>
+        provide { sql.InTx(t.id()) } {
+            let found = sql.query_as<Taken>("SELECT id, payload, attempts + 1 AS attempts, max_attempts, priority, run_at_ms FROM bl_jobs INDEXED BY bl_jobs_next $DUE LIMIT ?", [sql.text(queue), sql.int(now), sql.int(now), sql.int(options.batch)])?
+            for job in found {
+                let _ = sql.exec("UPDATE bl_jobs SET lease_until_ms = ?, lease_id = ?, attempts = attempts + 1 WHERE id = ?", [sql.int(now + options.lease_ms), sql.text(lease), sql.text(job.id)])?
+            }
+            found
+        }
+    }?
+}
+
+priv fn random_u64() -> u64 needs { std.sys.Random } fails { sql.Error } {
+    let bytes = std.sys.Random.bytes(8) catch { _ => fail .Internal }
+    let n: u64 = 0
+    for b in bytes { n = n * 256 + b.to_u64() }
+    n
+}
+
+/// The wait before the next attempt: half of the doubled delay, plus a random part of the other half.
+priv fn backoff(options: WorkOptions, attempts: i64) -> i64 needs { std.sys.Random } fails { sql.Error } {
+    let delay = options.backoff_ms
+    let n = 1
+    while n < attempts && delay < options.max_backoff_ms { delay = delay * 2; n += 1 }
+    if delay > options.max_backoff_ms { delay = options.max_backoff_ms }
+    let half = delay / 2
+    half + (random_u64()? % (half.to_u64() + 1)).to_i64()
+}
+
+priv fn short(reason: str) -> str {
+    if reason.len() > 500 { std.text.from_utf8_lossy(std.bytes.of_str(reason)[0..500]) } else { reason.clone() }
+}
+
+/// Borrows up to `options.batch` jobs that are due, runs `handle` for each, and returns how many
+/// it borrowed. A job whose handler returns `.Err` is tried again later, and is set aside as
+/// failed after its last attempt.
+pub fn run_once<J: Job + std.Json>(options: WorkOptions, handle: J -> Result<(), str> from { handle }) -> u64 needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let now = now_ms()
+    let lease = std.enc.hex_str(std.sys.Random.bytes(16) catch { _ => fail .Internal })
+    let taken = take(Job.queue<J>(), lease, now, options)?
+    // The database returns them in no particular order.
+    taken.sort_by { a, b => if a.priority != b.priority { b.priority.cmp(a.priority) } else if a.run_at_ms != b.run_at_ms { a.run_at_ms.cmp(b.run_at_ms) } else { a.id.cmp(b.id) } }
+    for t in taken {
+        // If the jobs before this one took a quarter of the loan, it starts again. If it is gone,
+        // another worker has the job.
+        let late = now_ms() - now > options.lease_ms / 4
+        let mine = if late { sql.exec("UPDATE bl_jobs SET lease_until_ms = ? WHERE id = ? AND lease_id = ?", [sql.int(now_ms() + options.lease_ms), sql.text(t.id), sql.text(lease)])? } else { 1 }
+        if mine == 0 { continue }
+        let decoded: Result<J, std.json.Bad> = try std.json.decode<J>(t.payload)
+        let (outcome, last): (Result<(), str>, bool) = match decoded {
+            .Ok(job) => (handle(job), t.attempts >= t.max_attempts)
+            .Err(_) => (.Err("the stored job does not match its type"), true)
+        }
+        match outcome {
+            .Ok(_) => { let _ = sql.exec("DELETE FROM bl_jobs WHERE id = ? AND lease_id = ?", [sql.text(t.id), sql.text(lease)])? }
+            .Err(reason) => {
+                let _ = if last {
+                    sql.exec("UPDATE bl_jobs SET failed = 1, lease_until_ms = 0, last_error = ? WHERE id = ? AND lease_id = ?", [sql.text(short(reason)), sql.text(t.id), sql.text(lease)])?
+                } else {
+                    sql.exec("UPDATE bl_jobs SET run_at_ms = ?, lease_until_ms = 0, last_error = ? WHERE id = ? AND lease_id = ?", [sql.int(now_ms() + backoff(options, t.attempts)?), sql.text(short(reason)), sql.text(t.id), sql.text(lease)])?
+                }
+            }
+        }
+    }
+    taken.len()
+}
+
+/// Runs jobs until the task is cancelled. When the queue is empty or the database does not
+/// answer, it waits for `options.poll_ms`.
+pub fn work<J: Job + std.Json>(options: WorkOptions, handle: J -> Result<(), str> from { handle }) needs { sql.Db, std.sys.Clock, std.sys.Random } {
+    loop {
+        if std.tasks.scope_cancelled() { break }
+        let done: Result<u64, sql.Error> = try run_once<J>(options, handle)
+        if !(done is .Ok(n) && n > 0) { std.sys.Clock.sleep(std.time.millis(options.poll_ms)) }
+    }
+}
+
+/// A job that was set aside after its last attempt.
+@derive(sql.Row)
+pub struct Failed {
+    pub id: str
+    /// The job as JSON.
+    pub payload: str
+    pub attempts: i64
+    /// What the handler returned at the last attempt.
+    pub last_error: str
+}
+
+/// The failed jobs of a queue, oldest first.
+pub fn failed<J: Job>(limit: i64) -> Vec<Failed> needs { sql.Db } fails { sql.Error } {
+    sql.query_as<Failed>("SELECT id, payload, attempts, last_error FROM bl_jobs WHERE queue = ? AND failed = 1 ORDER BY id LIMIT ?", [sql.text(Job.queue<J>()), sql.int(limit)])?
+}
+
+/// Puts a failed job back in its queue, with all its attempts again.
+pub fn retry(id: str) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql.exec("UPDATE bl_jobs SET failed = 0, attempts = 0, run_at_ms = ? WHERE id = ? AND failed = 1", [sql.int(now_ms()), sql.text(id)])? == 1
+}
+
+/// Removes a failed job.
+pub fn discard(id: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql.exec("DELETE FROM bl_jobs WHERE id = ? AND failed = 1", [sql.text(id)])? == 1
+}
+
+/// How many jobs of a queue wait or run.
+pub fn waiting<J: Job>() -> i64 needs { sql.Db } fails { sql.Error } {
+    sql.scalar<i64>("SELECT count(*) FROM bl_jobs WHERE queue = ? AND failed = 0", [sql.text(Job.queue<J>())])?
+}

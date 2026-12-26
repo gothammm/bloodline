@@ -1,0 +1,13 @@
+/// Tests `bl.jobs` on SQLite, and on PostgreSQL with workers that are killed.
+Package {
+    name: "jobstrial"
+    entry: "jobstrial.main"
+    version: "0.3.0"
+    deps: [
+        Dep { name: "bl.jobs", source: .Path { path: "../../packages/jobs" }, caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "bl.db", source: .Path { path: "../../packages/db" }, caps: [.Clock, .Net, .Scheduler] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

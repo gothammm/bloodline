@@ -1,0 +1,113 @@
+namespace jobs
+
+// docs: jobs-define
+@derive(std.Json)
+enum Mail {
+    Welcome { user: str }
+    Reminder { user: str, days: i64 }
+}
+
+impl bl.jobs.Job for Mail { fn queue() -> str { "mail" } }
+// docs: end
+
+/// Sends mail. A test replaces it.
+service Mailer {
+    fn send(to: str, subject: str) -> Result<(), str>
+}
+
+priv fn tables() -> bl.db.Migrations {
+    bl.db.Migrations {
+        owner: "app"
+        list: [sql.Migration { version: 1, name: "users", up: "CREATE TABLE users (name TEXT PRIMARY KEY); CREATE TABLE sent (line TEXT NOT NULL)" }]
+    }
+}
+
+// docs: jobs-push
+priv fn sign_up(name: str) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    sql.tx_write() { mut t =>
+        provide { sql.InTx(t.id()) } {
+            let _ = sql.exec("INSERT INTO users (name) VALUES (?)", [sql.text(name)])?
+            let _ = bl.jobs.push(Mail.Welcome { user: name.clone() })?
+            let _ = bl.jobs.push_with(
+                Mail.Reminder { user: name.clone(), days: 3 },
+                bl.jobs.PushOptions { delay_ms: 3 * 86_400_000, unique_key: .Some("reminder:$name") }
+            )?
+        }
+    }?
+}
+// docs: end
+
+// docs: jobs-handle
+priv fn deliver(job: Mail) -> Result<(), str> needs { Mailer } {
+    match job {
+        .Welcome { user } => Mailer.send(user, "Welcome")
+        .Reminder { user, days } => Mailer.send(user, "You joined $days days ago")
+    }
+}
+// docs: end
+
+// docs: jobs-work
+pub fn work(url: str) needs { std.sys.Host, Mailer } fails { sql.Error } {
+    let pool = sql.pg.Pool.open_url(url)?
+    defer sql.pg.Pool.close(move pool)
+    provide { sql.pg.Pooled(pool) } {
+        let _ = bl.db.migrate([bl.jobs.migrations(), tables()])?
+        bl.jobs.work<Mail>(bl.jobs.WorkOptions {}) { job => deliver(job) }
+    }
+}
+// docs: end
+
+/// Keeps what was sent in a table, and fails while it is told to.
+priv service Outbox {
+    fn sent() -> Vec<str>
+    fn down(yes: bool)
+}
+
+@derive(sql.Row)
+priv struct Line { line: str }
+
+priv layer InTable: Mailer, Outbox needs { sql.Db } {
+    let broken: std.cell.Cell<bool> = std.cell.Cell.new(false)
+    fn send(to: str, subject: str) -> Result<(), str> {
+        if broken.get() { return .Err("the mail server does not answer") }
+        match (try sql.exec("INSERT INTO sent (line) VALUES (?)", [sql.text("$to: $subject")])) { .Ok(_) => .Ok(()), .Err(e) => .Err(std.text.show(e)) }
+    }
+    fn sent() -> Vec<str> {
+        let lines: Vec<str> = []
+        for row in sql.query_as<Line>("SELECT line FROM sent ORDER BY rowid", []) ?? [] { lines.push(row.line.clone()) }
+        lines
+    }
+    fn down(yes: bool) { broken.set(yes) }
+}
+
+// docs: jobs-test
+test "a new user gets a welcome mail now and a reminder after three days" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, InTable } {
+        let _ = bl.db.migrate([bl.jobs.migrations(), tables()])?
+        sign_up("ada")?
+
+        let ran = bl.jobs.run_once<Mail>(bl.jobs.WorkOptions {}) { job => deliver(job) }?
+        assert ran == 1
+        assert Outbox.sent() == ["ada: Welcome"]
+
+        std.sys.Clock.Test.advance(std.time.seconds(3 * 86_400))
+        let _ = bl.jobs.run_once<Mail>(bl.jobs.WorkOptions {}) { job => deliver(job) }?
+        assert Outbox.sent() == ["ada: Welcome", "ada: You joined 3 days ago"]
+    }
+}
+// docs: end
+
+test "a mail that cannot be sent stays in the queue" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, InTable } {
+        let _ = bl.db.migrate([bl.jobs.migrations(), tables()])?
+        sign_up("ada")?
+        Outbox.down(true)
+        let _ = bl.jobs.run_once<Mail>(bl.jobs.WorkOptions {}) { job => deliver(job) }?
+        assert Outbox.sent().len() == 0
+        assert bl.jobs.waiting<Mail>()? == 2
+        Outbox.down(false)
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        let _ = bl.jobs.run_once<Mail>(bl.jobs.WorkOptions {}) { job => deliver(job) }?
+        assert Outbox.sent() == ["ada: Welcome"]
+    }
+}

@@ -30,7 +30,7 @@ If a query parameter or header occurs more than once, you get the first value.
 Each constructor sets the matching `Content-Type`:
 
 - `Resp.text(200, body)` sends `text/plain; charset=utf-8`.
-- `Resp.html(200, body)` sends `text/html; charset=utf-8`.
+- `Resp.html(200, body)` sends `text/html; charset=utf-8`. The body is markup: pass every value that does not come from your own code through `bl.escape_html` first, or a visitor can put a script into the page.
 - `Resp.json(200, value)` sends `application/json`.
 - `Resp.empty(204)` sends no body and no content type.
 

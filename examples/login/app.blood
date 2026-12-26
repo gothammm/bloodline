@@ -25,7 +25,7 @@ priv fn handle(config: bl.auth.Config, req: bl.Req) -> bl.Resp needs { sql.Db, s
 // docs: login-page
 priv fn account(config: bl.auth.Config, req: bl.Req, user: bl.auth.User) -> bl.Resp needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
     let token = "<input type=\"hidden\" name=\"csrf_token\" value=\"${bl.csrf_token(bl.require_session(req)?)}\">"
-    let page = "<!doctype html><title>Account</title><h1>${escape(user.name)}</h1><p>${escape(user.email)}</p><h2>Logins</h2>"
+    let page = "<!doctype html><title>Account</title><h1>${bl.escape_html(user.name)}</h1><p>${bl.escape_html(user.email)}</p><h2>Logins</h2>"
     let connected = bl.auth.connections(user.id)?
     for p in bl.auth.providers(config) {
         let mine = false
@@ -37,14 +37,13 @@ priv fn account(config: bl.auth.Config, req: bl.Req, user: bl.auth.User) -> bl.R
     page.push("<h2>Devices</h2>")
     let here = bl.auth.this_device(req) ?? ""
     for d in bl.auth.devices(user.id)? {
-        page.push("<p>${escape(d.agent)}${if d.id == here { " (this one)" } else { "" }}</p>")
+        page.push("<p>${bl.escape_html(d.agent)}${if d.id == here { " (this one)" } else { "" }}</p>")
     }
     page.push("<form method=\"post\" action=\"/auth/logout\">$token<button>Log out</button></form>")
     bl.Resp.html(200, page)
 }
 // docs: end
 
-priv fn escape(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
 
 // docs: login-test
 test "the account page belongs to who is logged in" {

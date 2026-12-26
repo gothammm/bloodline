@@ -89,14 +89,14 @@ priv fn finish(config: Config, p: Provider, req: bl.Req, key: str) -> bl.Resp ne
 
     let code = req.query("code") ?? ""
     if code == "" {
-        return problem(config, 400, "You are not logged in", "The login at ${escape(p.label)} was cancelled.")
+        return problem(config, 400, "You are not logged in", "The login at ${bl.escape_html(p.label)} was cancelled.")
     }
     let person = ask(config, p, code, key)?
     if a.user_id != "" { return finish_connect(config, p, req, a, person)? }
 
     match account(person)? {
         .User(u) => log_in(config, req, u, a.return_to)?
-        .EmailTaken => problem(config, 409, "You already have an account", "It was opened with another login. Use that one, and connect ${escape(p.label)} afterwards.")
+        .EmailTaken => problem(config, 409, "You already have an account", "It was opened with another login. Use that one, and connect ${bl.escape_html(p.label)} afterwards.")
         .Nobody => fail .Forbidden
     }
 }
@@ -151,7 +151,7 @@ priv fn finish_connect(config: Config, p: Provider, req: bl.Req, a: Attempt, per
         .Err(.UniqueViolation) => {
             let owner = find_person(person) catch { e => fail db_failure(e) }
             if owner is .User(u) { if u.id == me.id { return back } }
-            problem(config, 409, "This account cannot be connected", "This ${escape(p.label)} account belongs to somebody else here, or you have already connected another one.")
+            problem(config, 409, "This account cannot be connected", "This ${bl.escape_html(p.label)} account belongs to somebody else here, or you have already connected another one.")
         }
         .Err(e) => fail db_failure(e)
     }

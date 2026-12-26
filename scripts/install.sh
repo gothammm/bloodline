@@ -39,6 +39,7 @@ Package {
         Dep { name: "bl.auth", $(from_repo auth), caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.ratelimit", $(from_repo ratelimit), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.mcp", $(from_repo mcp), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bl.jobs", $(from_repo jobs), caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "mcp", source: .Blood }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
@@ -68,6 +69,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
     let auth = bl.auth.config("http://localhost:8080", [bl.auth.github("id", std.Redacted.new("secret"))])?
     assert auth.session_days == 30
     provide { bl.ratelimit.Off } { bl.ratelimit.require(bl.ratelimit.Rule { name: "all", burst: 1, per_minute: 1 }, "ann") ?? () }
+    assert bl.jobs.migrations().owner == "bl_jobs"
     let tools = mcp.Catalog.new() catch { _ => return }
     let _ = try bl.mcp.respond(bl.Req.get("/"), bl.mcp.Server { name: "app", version: "1" }, move tools) { _ => .Unknown }
     provide { bl.Log.Stderr, App } { bl.server.serve(settings.port)? }

@@ -79,7 +79,7 @@ sh scripts/check.sh    # run the checks CI runs
 CI also measures which lines the tests run, with [Bloodwork](https://github.com/gothammm/bloodwork), and fails below 90%. To see the missed lines, build it as its README shows and run:
 
 ```sh
-bloodwork packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/mcp \
+bloodwork packages/core packages/server packages/settings packages/db packages/auth packages/ratelimit packages/mcp packages/jobs \
     --exclude packages/core/bench.blood --exclude packages/server/bench.blood
 ```
 
@@ -97,7 +97,8 @@ blood build docs.main -o bin/docs && bin/docs
 | `packages/core/` | the framework: requests, responses, routing, layers, guards, sessions, files, supervision |
 | `packages/server/` | serves an app over HTTP, with multiple processes and worker threads |
 | `packages/settings/` | settings from the environment and `.env` files |
-| `packages/db/` | deadlines, a circuit breaker, warnings and migrations for any `sql.Db` |
+| `packages/db/` | deadlines, a circuit breaker, warnings and migrations for any `sql.Db`, and SQLite on worker threads |
+| `packages/jobs/` | background jobs in the app's own database, with retries |
 | `packages/auth/` | login with Google, GitHub and other OpenID Connect providers |
 | `packages/ratelimit/` | limits on how often a visitor can call a route |
 | `packages/mcp/` | tools for AI agents, with the Model Context Protocol |

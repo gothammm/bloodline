@@ -269,23 +269,23 @@ Google's ID token is signed with RS256. We get it straight from Google over HTTP
 
 ## Stage 4: background jobs
 
-`bl.jobs` keeps jobs in your database, so an app needs nothing else.
+`bl.jobs` keeps jobs in your database, so an app needs nothing else. The first part is built, with the docs page "Background jobs" and the trial `scripts/jobs.sh`.
 
 ```text
-bl.jobs.push(SendWelcome { user_id })          // in the same transaction as the new user
-bl.jobs.push_in(SendReminder { id }, days: 3)
+bl.jobs.push(Mail.Welcome { user })                                   // in the same transaction as the new user
+bl.jobs.push_with(Mail.Reminder { user }, bl.jobs.PushOptions { delay_ms: 3 * 86_400_000 })
 ```
 
-- **Saved with your data.** A job added in a transaction exists only if that transaction commits.
-- **At least once.** A worker borrows a job and keeps renewing the loan. If it dies, another worker picks the job up. So a job can run twice, and the docs have to say so plainly. Unique keys help to avoid duplicates.
-- **Typed.** A job is a struct with a handler. The compiler finds a job that nobody handles.
-- **Retries** with backoff and jitter, then a list of failed jobs to inspect and run again.
-- **Priorities, limits per queue, delays, and cron.** Only one process starts each cron run.
-- **Several workers at once**: `FOR UPDATE SKIP LOCKED` on PostgreSQL. SQLite has no such thing and allows one writer, so workers take small batches in turn.
-- **Email links** are the first real use: `bl.auth.email` sends a link that works once and for 15 minutes. Only a hash of it is stored. The link opens a page with a button, because mail scanners open links by themselves. Asking for one gives the same answer whether or not the address has an account, and is rate limited. Blood has no SMTP client, so mail goes out through the HTTP API of a service such as Resend or Postmark, from the `bl.mail` package, which tests replace.
-- **Run them** inside the web server for a small app, or as processes of their own.
+- **Saved with your data** (done). A job added in a transaction exists only if that transaction commits.
+- **At least once** (done). A worker borrows a job for five minutes. If it dies, another worker picks the job up when the loan ends. So a job can run twice, and the docs say so plainly. Unique keys avoid duplicates in the queue. Still open: renewing the loan while a long handler runs.
+- **Typed** (done). The jobs of a queue are one enum, and the handler is a `match` over it. The compiler finds a job that nobody handles.
+- **Retries** with backoff and jitter, then a list of failed jobs to inspect and run again (done).
+- **Priorities and delays** (done). **Limits per queue and cron** (to do). Only one process starts each cron run.
+- **Several workers at once** (done): `FOR UPDATE SKIP LOCKED` on PostgreSQL. SQLite allows one writer, so workers take small batches in turn. Blood's SQLite reads the whole table for an `UPDATE` with a subquery, and sorts the whole queue for an `ORDER BY` next to other conditions. So there the jobs are read from an index that has them in starting order, and marked in the same transaction. With a million jobs in the queue this raised one worker from 50 to 6,500 jobs per second.
+- **Email links** (to do) are the first real use: `bl.auth.email` sends a link that works once and for 15 minutes. Only a hash of it is stored. The link opens a page with a button, because mail scanners open links by themselves. Asking for one gives the same answer whether or not the address has an account, and is rate limited. Blood has no SMTP client, so mail goes out through the HTTP API of a service such as Resend or Postmark, from the `bl.mail` package, which tests replace.
+- **Run them** as processes of their own (done: `bl.jobs.work`), or inside the web server for a small app (to do: a helper that starts workers next to `serve`).
 
-**Done when** workers are killed at random while a million jobs run, on both databases, and every job has finished at least once.
+**Done when** workers are killed at random while a million jobs run, on both databases, and every job has finished at least once. Not reached yet: with 100,000 jobs on each database every job ran, while 459 workers were killed on SQLite and 123 on PostgreSQL. The run with a million jobs is still to do. On SQLite, the other workers wait for the lock of the file after a writer was killed, so that run needs a longer pause between kills.
 
 ## Stage 5: messages between parts and services
 
@@ -346,6 +346,28 @@ These run from stage 1 on, and grow with it:
 - **One suite for all adapters**, which a new database or bus has to pass.
 - **Honest benchmarks** against Hono, Elysia, axum and Rails: same machine, same work, including a database, with scripts that anyone can run.
 
+## Security watch
+
+What protects an app today, and what is still open. Every change to a package is checked against this list, and the list is updated with it.
+
+| Attack | State |
+|---|---|
+| SQL injection | Protected in the packages: every statement of `bl.auth`, `bl.db` and `bl.jobs` passes values as parameters (`?`). The only text put into a statement is a constant of the package. An app that builds SQL from input is not stopped by the framework, so the docs have to say it. |
+| Cross-site scripting | Partly. `secure_headers` sets `content-security-policy: default-src 'self'` and `nosniff`, and the pages of `bl.auth` escape every value and allow no scripts. `bl.escape_html` escapes a value for a page, and the pages of `bl.auth` and the login example use it. An app that puts a value into a page without it is not stopped. |
+| Cross-site request forgery | Protected: `require_csrf`, a token per session, cookies with `SameSite`. The login flow checks `state` before it uses an attempt. |
+| Session theft | Protected: `HttpOnly`, `Secure` and `__Host-` cookies, a new session at each login, only SHA-256 hashes of session and login secrets in the database. |
+| Login flaws | Protected in tests: PKCE, `state`, `nonce`, issuer, audience and expiry checks, no account takeover through an email address. **Open:** review by somebody other than the author, and a login with a real GitHub account. |
+| Request forgery from the server | Protected for login: the provider client uses HTTPS only, follows no redirects and refuses private addresses. |
+| Clickjacking | Protected: `x-frame-options: DENY` from `secure_headers`. |
+| Path traversal | Protected in `bl.files`, with tests. Paths are not percent-decoded. |
+| Forged client address | Protected: the rate limit reads the last line of the proxy header only, and only when told which header to trust. |
+| Overload | Limits on headers, bodies, connections and time in `bl.server.Limits`, load shedding, and rate limits. **Open:** rate limit counts are per process. |
+| Secrets in logs | Settings hold secrets as `std.Redacted`, and the login code logs reasons only. |
+| Cryptography | **Open:** Blood's own implementations are not audited. |
+| Dependencies | Blood packages only, each with the capabilities it is granted in `package.blood`. |
+
+Still to do: a docs page "Security" that states all of the above for app authors, fuzzing of the router and the parsers, and the outside review.
+
 ## Risks in Blood
 
 | Issue | Effect | Until it is fixed |
@@ -356,6 +378,7 @@ These run from stage 1 on, and grow with it:
 | [#2528](https://github.com/anomalyco/blood/issues/2528): PostgreSQL error details can belong to another request | wrong details in logs | never use them to decide on an answer |
 | [#4140](https://github.com/anomalyco/blood/issues/4140): PostgreSQL results are held in memory whole | a big query can exhaust memory | paging, and a row limit in `bl.db` |
 | Blood's TLS is unaudited, and logins trust it to talk to the provider | a flaw there could let someone pose as a provider | tell users so in the docs; do not call login ready for production before an audit |
+| Blood's SQLite plans queries more simply than SQLite itself: an `ORDER BY` next to other conditions sorts every matching row, and an `UPDATE` with a subquery reads the whole table | statements that are fast in SQLite get slower with the size of the table | check the time of each statement on a large table, as `scripts/jobs.sh` does; read from an index with `INDEXED BY` |
 | New releases every few days | upgrades break code, as 0.0.23 did | stay pinned, upgrade in a commit of its own |
 
 #3807 is a one-word change that its reporter already tried with success. Helping it land is the cheapest thing we can do for this roadmap.

@@ -1,0 +1,168 @@
+namespace jobstrial
+
+@derive(std.Json, Eq)
+priv enum Mail { Welcome { user: str }, Reminder { id: i64 } }
+
+impl bl.jobs.Job for Mail { fn queue() -> str { "mail" } }
+
+@derive(std.Json)
+priv enum Other { Thing { size: i64 } }
+
+/// The same queue with another type, as after a careless change.
+impl bl.jobs.Job for Other { fn queue() -> str { "mail" } }
+
+/// Runs one batch and returns the ids of the reminders it saw, in order.
+priv fn reminders(options: bl.jobs.WorkOptions) -> Vec<i64> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let seen: Vec<i64> = []
+    let _ = bl.jobs.run_once<Mail>(options) { job =>
+        if job is .Reminder { id } { seen.push(id) }
+        .Ok(())
+    }?
+    seen
+}
+
+/// Runs one batch in which every job fails.
+priv fn fail_all(options: bl.jobs.WorkOptions) -> u64 needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    bl.jobs.run_once<Mail>(options) { _job => .Err("the mail server is down") }?
+}
+
+test "bl.jobs.a job is added once for each unique key" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = bl.db.migrate([bl.jobs.migrations()])?
+        assert bl.jobs.push(Mail.Welcome { user: "ada" })?
+        assert bl.jobs.push_with(Mail.Reminder { id: 7 }, bl.jobs.PushOptions { unique_key: .Some("r7") })?
+        assert !bl.jobs.push_with(Mail.Reminder { id: 7 }, bl.jobs.PushOptions { unique_key: .Some("r7") })?
+        assert bl.jobs.waiting<Mail>()? == 2
+        // Once the job is done, the key is free again.
+        assert reminders(bl.jobs.WorkOptions {})? == [7]
+        assert bl.jobs.push_with(Mail.Reminder { id: 7 }, bl.jobs.PushOptions { unique_key: .Some("r7") })?
+    }
+}
+
+test "bl.jobs.jobs run by priority, then in the order they were added, and are then gone" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = bl.db.migrate([bl.jobs.migrations()])?
+        for id in [1i64, 2, 3] {
+            let _ = bl.jobs.push(Mail.Reminder { id })?
+            std.sys.Clock.Test.advance(std.time.millis(1))
+        }
+        let _ = bl.jobs.push_with(Mail.Reminder { id: 9 }, bl.jobs.PushOptions { priority: 5 })?
+        assert reminders(bl.jobs.WorkOptions { batch: 3 })? == [9, 1, 2]
+        assert reminders(bl.jobs.WorkOptions { batch: 3 })? == [3]
+        assert reminders(bl.jobs.WorkOptions {})? == []
+        assert bl.jobs.waiting<Mail>()? == 0
+    }
+}
+
+test "bl.jobs.a delayed job waits for its time" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = bl.db.migrate([bl.jobs.migrations()])?
+        let _ = bl.jobs.push_with(Mail.Reminder { id: 1 }, bl.jobs.PushOptions { delay_ms: 60_000 })?
+        assert reminders(bl.jobs.WorkOptions {})? == []
+        std.sys.Clock.Test.advance(std.time.millis(59_999))
+        assert reminders(bl.jobs.WorkOptions {})? == []
+        std.sys.Clock.Test.advance(std.time.millis(1))
+        assert reminders(bl.jobs.WorkOptions {})? == [1]
+    }
+}
+
+test "bl.jobs.a job added in a transaction that is rolled back does not exist" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = bl.db.migrate([bl.jobs.migrations()])?
+        let id = sql.Db.begin(.Immediate)?
+        provide { sql.InTx(id) } { let _ = bl.jobs.push(Mail.Reminder { id: 1 })? }
+        sql.Db.rollback(id)?
+        assert bl.jobs.waiting<Mail>()? == 0
+    }
+}
+
+test "bl.jobs.a job that fails is tried again after a growing wait, then set aside" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = bl.db.migrate([bl.jobs.migrations()])?
+        let options = bl.jobs.WorkOptions { backoff_ms: 1_000 }
+        let _ = bl.jobs.push_with(Mail.Reminder { id: 1 }, bl.jobs.PushOptions { max_attempts: 3 })?
+        assert fail_all(options)? == 1
+        // The first wait is between 0.5 and 1 second.
+        std.sys.Clock.Test.advance(std.time.millis(499))
+        assert fail_all(options)? == 0
+        std.sys.Clock.Test.advance(std.time.millis(501))
+        assert fail_all(options)? == 1
+        // The second is between 1 and 2 seconds.
+        std.sys.Clock.Test.advance(std.time.millis(999))
+        assert fail_all(options)? == 0
+        std.sys.Clock.Test.advance(std.time.millis(1_001))
+        assert fail_all(options)? == 1
+        // That was the third and last attempt.
+        std.sys.Clock.Test.advance(std.time.millis(3_600_000))
+        assert fail_all(options)? == 0
+        assert bl.jobs.waiting<Mail>()? == 0
+        let failed = bl.jobs.failed<Mail>(10)?
+        assert failed.len() == 1
+        assert failed[0].attempts == 3
+        assert failed[0].last_error == "the mail server is down"
+        assert failed[0].payload.contains("Reminder")
+    }
+}
+
+test "bl.jobs.a failed job can be put back or removed" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = bl.db.migrate([bl.jobs.migrations()])?
+        let once = bl.jobs.PushOptions { max_attempts: 1 }
+        let _ = bl.jobs.push_with(Mail.Reminder { id: 1 }, once)?
+        std.sys.Clock.Test.advance(std.time.millis(1))
+        let _ = bl.jobs.push_with(Mail.Reminder { id: 2 }, once)?
+        assert fail_all(bl.jobs.WorkOptions {})? == 2
+        let failed = bl.jobs.failed<Mail>(10)?
+        assert failed.len() == 2
+        assert bl.jobs.retry(failed[0].id)?
+        assert !bl.jobs.retry(failed[0].id)?
+        assert bl.jobs.discard(failed[1].id)?
+        assert !bl.jobs.discard(failed[1].id)?
+        assert reminders(bl.jobs.WorkOptions {})? == [1]
+        assert bl.jobs.failed<Mail>(10)?.len() == 0
+    }
+}
+
+test "bl.jobs.a job of a worker that died is started again when its loan ends" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = bl.db.migrate([bl.jobs.migrations()])?
+        let _ = bl.jobs.push(Mail.Reminder { id: 1 })?
+        // A worker borrows the job and never reports back.
+        let _ = sql.exec("UPDATE bl_jobs SET lease_until_ms = ?, lease_id = 'gone', attempts = 1", [sql.int(std.sys.Clock.wall().ns / 1_000_000 + 300_000)])?
+        assert reminders(bl.jobs.WorkOptions {})? == []
+        std.sys.Clock.Test.advance(std.time.millis(300_000))
+        assert reminders(bl.jobs.WorkOptions {})? == [1]
+    }
+}
+
+test "bl.jobs.a stored job that does not match its type is set aside at once" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = bl.db.migrate([bl.jobs.migrations()])?
+        let _ = bl.jobs.push(Other.Thing { size: 3 })?
+        assert reminders(bl.jobs.WorkOptions {})? == []
+        let failed = bl.jobs.failed<Mail>(10)?
+        assert failed.len() == 1
+        assert failed[0].last_error == "the stored job does not match its type"
+    }
+}
+
+test "bl.jobs.a worker stops when its task is cancelled" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks } {
+        let stopped = scope {
+            let worker = fork {
+                let done: Result<bool, sql.Error> = try {
+                    provide { sql.sqlite.Memory } {
+                        let _ = bl.db.migrate([bl.jobs.migrations()])?
+                        bl.jobs.work<Mail>(bl.jobs.WorkOptions { poll_ms: 5 }) { _job => .Ok(()) }
+                        true
+                    }
+                }
+                done is .Ok(true)
+            }
+            std.sys.Clock.sleep(std.time.millis(50))
+            std.tasks.Task.cancel(move worker)
+            true
+        }
+        assert stopped
+    }
+}

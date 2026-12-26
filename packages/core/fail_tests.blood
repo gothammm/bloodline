@@ -38,3 +38,12 @@ test "recover passes a success through untouched" {
     assert resp.status == 201
     assert resp.body == "made"
 }
+
+test "escape_html leaves nothing that a browser reads as markup" {
+    assert escape_html("<script>alert('x')</script>") == "&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;"
+    assert escape_html("\" onmouseover=\"x") == "&quot; onmouseover=&quot;x"
+    assert escape_html("Tom & Jerry") == "Tom &amp; Jerry"
+    // An entity in the input is text too, and is not decoded by escaping it twice.
+    assert escape_html("&lt;") == "&amp;lt;"
+    assert escape_html("ada") == "ada"
+}

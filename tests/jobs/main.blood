@@ -1,0 +1,87 @@
+/// jobstrial <database> fill <count>     adds that many jobs
+/// jobstrial <database> work             runs jobs until none is left
+/// jobstrial <database> report           prints how many different jobs ran, how many runs there were, and what is left
+///
+/// <database> is a PostgreSQL address or the path of an SQLite file.
+namespace jobstrial
+
+@derive(std.Json)
+priv enum Trial { Count { n: i64 } }
+
+impl bl.jobs.Job for Trial { fn queue() -> str { "trial" } }
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }
+
+priv fn nap(ms: u64) {
+    let flag = std.sync.WaitFlag.new()
+    let _ = flag.wait_timeout(ms * 1_000_000)
+}
+
+priv fn tables() -> bl.db.Migrations {
+    bl.db.Migrations {
+        owner: "jobstrial"
+        list: [sql.Migration { version: 1, name: "runs", up: "CREATE TABLE trial_runs (n BIGINT NOT NULL)" }]
+    }
+}
+
+priv fn fill(count: i64) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let _ = bl.db.migrate([bl.jobs.migrations(), tables()])?
+    let n: i64 = 0
+    while n < count {
+        let end = std.num.min(n + 500, count)
+        sql.tx_write() { mut t =>
+            provide { sql.InTx(t.id()) } {
+                while n < end { let _ = bl.jobs.push(Trial.Count { n })?; n += 1 }
+            }
+        }?
+    }
+}
+
+/// A loan of two seconds, so that the jobs of a killed worker soon start again.
+priv fn work() needs { sql.Db, std.sys.Clock, std.sys.Random } {
+    let options = bl.jobs.WorkOptions { batch: 20, lease_ms: 2_000 }
+    loop {
+        let ran: Result<u64, sql.Error> = try bl.jobs.run_once<Trial>(options) { job =>
+            match job {
+                .Count { n } => match (try sql.exec("INSERT INTO trial_runs (n) VALUES (?)", [sql.int(n)])) {
+                    .Ok(_) => .Ok(())
+                    .Err(e) => .Err(std.text.show(e))
+                }
+            }
+        }
+        match ran {
+            .Ok(count) => if count > 0 { continue }
+            // Another process is writing. Counting the queue now would only add to the wait.
+            .Err(_) => { nap(5); continue }
+        }
+        if (try bl.jobs.waiting<Trial>()) is .Ok(0) { break }
+        nap(50)
+    }
+}
+
+priv fn report() -> str needs { sql.Db } fails { sql.Error } {
+    let different = sql.scalar<i64>("SELECT count(DISTINCT n) FROM trial_runs", [])?
+    let runs = sql.scalar<i64>("SELECT count(*) FROM trial_runs", [])?
+    let failed = bl.jobs.failed<Trial>(1_000_000)?.len()
+    "different=$different runs=$runs waiting=${bl.jobs.waiting<Trial>()?} failed=$failed"
+}
+
+priv fn run(args: [str]) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError, sql.Error } {
+    match args[1] {
+        "fill" => fill(std.num.parse_i64(args[2]) ?? 0)?
+        "work" => work()
+        "report" => say(report()?)
+        _ => fail std.sys.io(.Invalid, args[1])
+    }
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error } {
+    let args = std.os.args()
+    if args[0].starts_with("postgres") {
+        let pool = sql.pg.Pool.open_url(args[0])?
+        defer sql.pg.Pool.close(move pool)
+        provide { sql.pg.Pooled(pool) } { run(args)? }
+    } else {
+        provide { sql.sqlite.Open(args[0], sql.sqlite.OpenOptions { readers: 1 }) } { run(args)? }
+    }
+}
