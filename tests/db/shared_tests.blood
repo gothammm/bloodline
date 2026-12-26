@@ -1,0 +1,136 @@
+namespace dbtrial
+
+/// What worker threads do with a shared database.
+priv shareable service Work {
+    fn count() -> i64
+    fn add(n: i64) -> bool
+    fn add_pair(n: i64) -> bool
+}
+
+priv fn pair(n: i64) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write() { mut t =>
+        provide { sql.InTx(t.id()) } {
+            let _ = sql.exec("INSERT INTO notes (n) VALUES (?)", [sql.int(n)])?
+            let _ = sql.exec("INSERT INTO notes (n) VALUES (?)", [sql.int(n + 1000)])?
+        }
+    }?
+}
+
+priv layer Work.Live(shared: bl.db.Shared): Work {
+    fn count() -> i64 {
+        provide { bl.db.FromShared(shared) } { number("SELECT count(*) AS n FROM notes") ?? -1 }
+    }
+    fn add(n: i64) -> bool {
+        provide { bl.db.FromShared(shared) } { (try sql.exec("INSERT INTO notes (n) VALUES (?)", [sql.int(n)])) is .Ok(_) }
+    }
+    fn add_pair(n: i64) -> bool {
+        provide { bl.db.FromShared(shared) } { (try pair(n)) is .Ok(_) }
+    }
+}
+
+priv fn notes() needs { sql.Db } { let _ = sql.exec("CREATE TABLE notes (n INTEGER PRIMARY KEY)", []) ?? 0 }
+
+test "bl.db.a shared database serves several threads" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+        notes()
+        let got = bl.db.share(bl.db.ShareOptions { readers: 2 }) { shared =>
+            provide { Work.Live(shared) } {
+                scope {
+                    let a = fork { let ok = true; for i in 0..50 { ok = ok && Work.add_pair(i.to_i64()) }; ok }
+                    let b = fork { let ok = true; for i in 50..100 { ok = ok && Work.add_pair(i.to_i64()) }; ok }
+                    let c = fork { let seen = 0; for _ in 0..50 { seen = Work.count() }; seen >= 0 }
+                    let wrote = std.tasks.Task.join_ok(move a)
+                    let wrote_too = std.tasks.Task.join_ok(move b)
+                    let read = std.tasks.Task.join_ok(move c)
+                    if wrote && wrote_too && read { Work.count() } else { -1 }
+                }
+            }
+        }
+        assert got == 200
+    }
+}
+
+test "bl.db.a shared database without readers reads on the writer" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+        notes()
+        let got = bl.db.share(bl.db.ShareOptions { readers: 0 }) { shared =>
+            provide { Work.Live(shared) } { if Work.add(1) && Work.add_pair(2) { Work.count() } else { -1 } }
+        }
+        assert got == 3
+    }
+}
+
+test "bl.db.a write from another thread waits for an open transaction and is not part of it" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+        notes()
+        let got = bl.db.share(bl.db.ShareOptions {}) { shared =>
+            provide { Work.Live(shared) } {
+                scope {
+                    let id: u64 = provide { bl.db.FromShared(shared) } {
+                        let id = sql.Db.begin(.Immediate) ?? 0
+                        let _ = sql.Db.run(.In(id), .Exec, "INSERT INTO notes (n) VALUES (1)", [], 0) ?? .Exec { changes: 0 }
+                        id
+                    }
+                    let other = fork { Work.add(2) }
+                    std.sys.Clock.sleep(std.time.millis(50))
+                    provide { bl.db.FromShared(shared) } { sql.Db.rollback(id) ?? () }
+                    let added = std.tasks.Task.join_ok(move other)
+                    if added { Work.count() } else { -1 }
+                }
+            }
+        }
+        // Only the write of the other thread is left. The transaction took its own row with it.
+        assert got == 1
+    }
+}
+
+test "bl.db.a transaction that goes silent is rolled back, and the next writer runs" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+        notes()
+        let (left, late) = bl.db.share(bl.db.ShareOptions { tx_idle_ms: 50 }) { shared =>
+            provide { Work.Live(shared) } {
+                let id = provide { bl.db.FromShared(shared) } {
+                    let id = sql.Db.begin(.Immediate) ?? 0
+                    let _ = sql.Db.run(.In(id), .Exec, "INSERT INTO notes (n) VALUES (1)", [], 0) ?? .Exec { changes: 0 }
+                    id
+                }
+                let added = Work.add(2)
+                let late = provide { bl.db.FromShared(shared) } { (try sql.Db.commit(id)) is .Err(_) }
+                (if added { Work.count() } else { -1 }, late)
+            }
+        }
+        assert left == 1
+        assert late
+    }
+}
+
+test "bl.db.a shared database passes on the error of a statement" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+        notes()
+        let (twice, broken) = bl.db.share(bl.db.ShareOptions {}) { shared =>
+            provide { bl.db.FromShared(shared) } {
+                let _ = sql.exec("INSERT INTO notes (n) VALUES (1)", []) ?? 0
+                let twice = (try sql.exec("INSERT INTO notes (n) VALUES (1)", [])) is .Err(.UniqueViolation)
+                let broken = (try sql.exec("INSERT INTO nowhere (n) VALUES (1)", [])) is .Err(_)
+                (twice, broken)
+            }
+        }
+        assert twice
+        assert broken
+        // The database of this task is the same one.
+        assert (number("SELECT count(*) AS n FROM notes") ?? -1) == 1
+    }
+}
+
+test "bl.db.a failure in the body ends the sharing and is passed on" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+        notes()
+        let done: Result<i64, sql.Error> = try {
+            bl.db.share(bl.db.ShareOptions {}) { shared =>
+                provide { bl.db.FromShared(shared) } { sql.exec("INSERT INTO nowhere (n) VALUES (1)", [])? }
+            }
+        }
+        assert done is .Err(_)
+        assert (number("SELECT count(*) AS n FROM notes") ?? -1) == 0
+    }
+}

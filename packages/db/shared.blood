@@ -1,0 +1,237 @@
+namespace bl.db
+
+/// Jobs that may wait in each queue before a caller blocks.
+const QUEUE: u64 = 1024
+
+priv enum Ask {
+    Run { tx: sql.TxScope, kind: sql.BatchKind, s: str, params: Vec<sql.Val>, stmt_id: u64 }
+    Batch { tx: sql.TxScope, ops: Vec<sql.BatchOp> }
+    Script { s: str }
+    Begin { mode: sql.TxMode }
+    Commit { id: u64 }
+    Rollback { id: u64 }
+    Savepoint { id: u64, op: sql.SavepointOp, seq: u64 }
+}
+
+priv enum Answer { Out(sql.BatchOut), Outs(Vec<sql.BatchOut>), Id(u64), Done, Failed(sql.Error) }
+
+priv struct Job { ask: Ask, reply: std.sync.Sink<Answer> }
+
+/// What a job means for the transaction that the writer holds.
+priv enum Step { Begins, Ends(u64), Inside(u64), Alone }
+
+priv fn step_of(ask: Ask) -> Step {
+    match ask {
+        .Run { tx, .. } => if tx is .In(id) { Step.Inside(id) } else { Step.Alone }
+        .Batch { tx, .. } => if tx is .In(id) { Step.Inside(id) } else { Step.Alone }
+        .Script { .. } => Step.Alone
+        .Begin { .. } => Step.Begins
+        .Commit { id } => Step.Ends(id)
+        .Rollback { id } => Step.Ends(id)
+        .Savepoint { id, .. } => Step.Inside(id)
+    }
+}
+
+priv fn answer(ask: Ask) -> Answer needs { sql.Db } {
+    let got: Result<Answer, sql.Error> = try {
+        match ask {
+            .Run { tx, kind, s, params, stmt_id } => Answer.Out(sql.Db.run(tx, kind, s, params, stmt_id)?)
+            .Batch { tx, ops } => Answer.Outs(sql.Db.run_batch(tx, ops)?)
+            .Script { s } => { sql.Db.exec_script(s)?; Answer.Done }
+            .Begin { mode } => Answer.Id(sql.Db.begin(mode)?)
+            .Commit { id } => { sql.Db.commit(id)?; Answer.Done }
+            .Rollback { id } => { sql.Db.rollback(id)?; Answer.Done }
+            .Savepoint { id, op, seq } => { sql.Db.run_savepoint(id, op, seq)?; Answer.Done }
+        }
+    }
+    match got { .Ok(a) => a, .Err(e) => Answer.Failed(e) }
+}
+
+priv fn reply(move job: Job, move with: Answer) {
+    let Job { ask: _, reply } = move job
+    let _ = std.sync.Sink.send(reply, move with)
+    std.sync.Sink.release(move reply)
+}
+
+priv fn refuse(move job: Job) { reply(move job, Answer.Failed(sql.Error.Connection)) }
+
+/// Serves statements outside a transaction that only read.
+priv fn read_lane(jobs: std.sync.Channel<Job>) needs { sql.Db } {
+    loop {
+        let next: Result<Job, std.sync.ChannelClosed> = try std.sync.Channel.recv(jobs)
+        match next {
+            .Err(_) => break
+            .Ok(job) => { let with = answer(job.ask); reply(move job, move with) }
+        }
+    }
+}
+
+/// Serves everything else, one job at a time. While a transaction is open, only its own
+/// statements run; the rest wait until it ends, in the order in which they came.
+priv fn write_lane(jobs: std.sync.Channel<Job>, idle_ns: u64) needs { sql.Db } {
+    let waiting: Vec<Job> = Vec.new_linear<Job>()
+    let open: Option<u64> = .None
+    loop {
+        let job: Job = if open is .None && waiting.len() > 0 {
+            match (try waiting.remove(0)) { .Ok(j) => j, .Err(_) => continue }
+        } else {
+            let next: Result<Job, std.sync.RecvTimeoutError> = if open is .Some(_) { std.sync.Channel.recv_timeout(jobs, idle_ns) } else {
+                match (try std.sync.Channel.recv(jobs)) { .Ok(j) => .Ok(j), .Err(_) => .Err(std.sync.RecvTimeoutError.Closed) }
+            }
+            match next {
+                .Ok(j) => j
+                .Err(why) => {
+                    if open is .Some(id) { let _ = try sql.Db.rollback(id); open = .None }
+                    if why is .Closed { break }
+                    continue
+                }
+            }
+        }
+        let step = step_of(job.ask)
+        if open is .Some(mine) {
+            let ours = match step { .Inside(id) => id == mine, .Ends(id) => id == mine, _ => false }
+            let stale = match step { .Inside(_) => true, .Ends(_) => true, _ => false }
+            if !ours && !stale { waiting.push(move job); continue }
+        }
+        let with = answer(job.ask)
+        match step {
+            .Begins => if with is .Id(id) { open = .Some(id) }
+            .Ends(id) => if open is .Some(mine) && mine == id {
+                if with is .Failed(_) { let _ = try sql.Db.rollback(id) }
+                open = .None
+            }
+            _ => {}
+        }
+        reply(move job, move with)
+    }
+    for job in move waiting { refuse(move job) }
+}
+
+/// Runs the writer and the readers until both queues are closed.
+priv fn run_lanes(reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, options: ShareOptions) needs { sql.Db, std.tasks.Tasks } {
+    scope {
+        let lanes: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..options.readers { lanes.push(fork { read_lane(reads) }) }
+        write_lane(writes, options.tx_idle_ms * 1_000_000)
+        for lane in move lanes { std.tasks.Task.join_ok(move lane) }
+    }
+}
+
+/// How a database is shared.
+@derive(Copy)
+pub struct ShareOptions {
+    /// Tasks that serve reads outside a transaction. With `0`, the writer serves them too.
+    pub readers: u64 = 4
+    /// A transaction that sends no statement for this long is rolled back.
+    pub tx_idle_ms: u64 = 30_000
+}
+
+/// A database that threads share. Make one with [[share]].
+pub struct Shared {
+    priv reads: std.sync.Channel<Job>
+    priv writes: std.sync.Channel<Job>
+    priv dialect: sql.Dialect
+    priv readers: u64
+}
+
+priv fn ask(shared: Shared, read: bool, move ask: Ask) -> Answer {
+    let back = std.sync.Channel.new<Answer>(1)
+    let job = Job { ask, reply: std.sync.Channel.sink(back) }
+    let sent = if read && shared.readers > 0 { std.sync.Channel.send(shared.reads, move job) } else { std.sync.Channel.send(shared.writes, move job) }
+    let got: Answer = match sent {
+        .Ok(_) => match (try std.sync.Channel.recv(back)) { .Ok(a) => a, .Err(_) => Answer.Failed(sql.Error.Connection) }
+        .Err(e) => {
+            match move e { .Full { item } => drop_job(move item), .Closed { item } => drop_job(move item) }
+            Answer.Failed(sql.Error.Connection)
+        }
+    }
+    std.sync.Channel.release(move back)
+    got
+}
+
+priv fn drop_job(move job: Job) { let Job { ask: _, reply } = move job; std.sync.Sink.release(move reply) }
+
+priv fn all_read(ops: [sql.BatchOp]) -> bool {
+    for op in ops { if !(op.kind is .Query) { return false } }
+    true
+}
+
+priv fn release(move shared: Shared) {
+    let Shared { reads, writes, dialect: _, readers: _ } = move shared
+    std.sync.Channel.close_drain(move reads, |move job: Job| { drop_job(move job) })
+    std.sync.Channel.close_drain(move writes, |move job: Job| { drop_job(move job) })
+}
+
+/// Runs `body` with the current `sql.Db` shared between threads.
+///
+/// The database stays in tasks of this function: one writer and `options.readers` readers. A
+/// thread that holds the handle reaches them through [[FromShared]]. Statements that only read,
+/// outside a transaction, run on the readers; everything else runs on the writer, one
+/// transaction at a time. When `body` ends, the tasks stop and later calls fail with
+/// `sql.Error.Connection`.
+@inline
+pub fn share<R>(options: ShareOptions, body: |Shared| -> R from { body } fails E) -> R needs { sql.Db, std.tasks.Tasks } fails { E } {
+    let shared = Shared {
+        reads: std.sync.Channel.new<Job>(QUEUE)
+        writes: std.sync.Channel.new<Job>(QUEUE)
+        dialect: sql.Db.dialect()
+        readers: options.readers
+    }
+    defer release(move shared)
+    scope {
+        let lanes = fork { run_lanes(shared.reads, shared.writes, options) }
+        defer {
+            std.sync.Channel.close(shared.reads)
+            std.sync.Channel.close(shared.writes)
+            std.tasks.Task.join_ok(move lanes)
+        }
+        body(shared)?
+    }
+}
+
+/// The database behind a [[Shared]] handle, for one thread.
+pub layer FromShared(shared: Shared): sql.Db {
+    fn dialect() -> sql.Dialect { shared.dialect }
+
+    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        let read = tx is .Auto && kind is .Query
+        match ask(shared, read, Ask.Run { tx, kind, s: s.clone(), params: std.slice.to_vec(params), stmt_id }) {
+            .Out(out) => out
+            .Failed(e) => fail e
+            _ => fail .Internal
+        }
+    }
+
+    fn run_batch(tx: sql.TxScope, ops: [sql.BatchOp]) -> Vec<sql.BatchOut> fails { sql.Error } {
+        let read = tx is .Auto && all_read(ops)
+        match ask(shared, read, Ask.Batch { tx, ops: std.slice.to_vec(ops) }) {
+            .Outs(outs) => outs
+            .Failed(e) => fail e
+            _ => fail .Internal
+        }
+    }
+
+    fn exec_script(s: str) fails { sql.Error } {
+        if ask(shared, false, Ask.Script { s: s.clone() }) is .Failed(e) { fail e }
+    }
+
+    fn begin(mode: sql.TxMode) -> u64 fails { sql.Error } {
+        match ask(shared, false, Ask.Begin { mode }) {
+            .Id(id) => id
+            .Failed(e) => fail e
+            _ => fail .Internal
+        }
+    }
+
+    fn commit(tx_id: u64) fails { sql.Error } {
+        if ask(shared, false, Ask.Commit { id: tx_id }) is .Failed(e) { fail e }
+    }
+
+    fn rollback(tx_id: u64) fails { sql.Error } {
+        if ask(shared, false, Ask.Rollback { id: tx_id }) is .Failed(e) { fail e }
+    }
+
+    fn run_savepoint(tx_id: u64, op: sql.SavepointOp, seq: u64) fails { sql.Error } {
+        if ask(shared, false, Ask.Savepoint { id: tx_id, op, seq }) is .Failed(e) { fail e }
+    }
+}

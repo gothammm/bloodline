@@ -35,7 +35,7 @@ Package {
         Dep { name: "bl", $(from_repo core), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.server", $(from_repo server), caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.settings", $(from_repo settings), caps: [.Env, .Fs, .Stdio] }
-        Dep { name: "bl.db", $(from_repo db), caps: [.Clock, .Net] }
+        Dep { name: "bl.db", $(from_repo db), caps: [.Clock, .Net, .Scheduler] }
         Dep { name: "bl.auth", $(from_repo auth), caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.ratelimit", $(from_repo ratelimit), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.mcp", $(from_repo mcp), caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }

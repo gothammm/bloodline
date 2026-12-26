@@ -6,7 +6,7 @@ Package {
     deps: [
         Dep { name: "bl", source: .Path { path: "../../packages/core" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.auth", source: .Path { path: "../../packages/auth" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
-        Dep { name: "bl.db", source: .Path { path: "../../packages/db" }, caps: [.Clock, .Net] }
+        Dep { name: "bl.db", source: .Path { path: "../../packages/db" }, caps: [.Clock, .Net, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }

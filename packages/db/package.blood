@@ -1,8 +1,8 @@
-/// What an application needs around any `sql.Db`: deadlines, a circuit breaker and migrations.
+/// What an application needs around any `sql.Db`: deadlines, a circuit breaker, migrations and sharing between threads.
 Package {
     name: "bl.db"
     version: "0.3.0"
-    caps: [.Clock, .Net]
+    caps: [.Clock, .Net, .Scheduler]
     deps: [
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
     ]

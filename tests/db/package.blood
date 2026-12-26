@@ -4,7 +4,7 @@ Package {
     entry: "dbtrial.main"
     version: "0.3.0"
     deps: [
-        Dep { name: "bl.db", source: .Path { path: "../../packages/db" }, caps: [.Clock, .Net] }
+        Dep { name: "bl.db", source: .Path { path: "../../packages/db" }, caps: [.Clock, .Net, .Scheduler] }
         Dep { name: "log", source: .Blood, caps: [.Clock, .Env, .Fs, .Stdio] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }

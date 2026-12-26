@@ -46,18 +46,15 @@ pub layer OnPostgres(pool: sql.pg.Pool, config: bl.auth.Config): bl.server.Worke
 // docs: end
 
 // docs: login-sqlite
-/// The same with SQLite. A connection cannot be shared between threads, so each request opens the file.
-pub layer OnSqlite(path: str, config: bl.auth.Config): bl.server.Worker needs {
-    bl.auth.Providers, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio
+/// The same with SQLite. One open database is shared by all worker threads.
+pub layer OnSqlite(shared: bl.db.Shared, config: bl.auth.Config): bl.server.Worker needs {
+    bl.auth.Providers, std.sys.Clock, std.sys.Random, std.sys.Stdio
 } {
     fn respond(req: bl.Req) -> bl.Resp {
-        let done: Result<bl.Resp, sql.Error> = try {
-            provide {
-                sql.sqlite.Open(path, sql.sqlite.OpenOptions {})
-                bl.Log.Stderr, bl.auth.SignUp.Anyone, bl.auth.Live(config), App(config)
-            } { bl.Web.respond(req) }
-        }
-        match done { .Ok(resp) => resp, .Err(_) => bl.Fail.ServiceUnavailable.to_resp() }
+        provide {
+            bl.db.FromShared(shared)
+            bl.Log.Stderr, bl.auth.SignUp.Anyone, bl.auth.Live(config), App(config)
+        } { bl.Web.respond(req) }
     }
 }
 // docs: end
@@ -77,9 +74,13 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, sql.Error, config.
                 bl.server.serve_workers_on([127, 0, 0, 1], 8080, workers, bl.server.Limits {})?
             }
         } else {
-            provide { sql.sqlite.Open(settings.database, sql.sqlite.OpenOptions {}) } { let _ = bl.db.migrate([bl.auth.migrations()])? }
-            provide { OnSqlite(settings.database, config) } {
-                bl.server.serve_workers_on([127, 0, 0, 1], 8080, workers, bl.server.Limits {})?
+            provide { sql.sqlite.Open(settings.database, sql.sqlite.OpenOptions { readers: 4 }) } {
+                let _ = bl.db.migrate([bl.auth.migrations()])?
+                bl.db.share(bl.db.ShareOptions {}) { shared =>
+                    provide { OnSqlite(shared, config) } {
+                        bl.server.serve_workers_on([127, 0, 0, 1], 8080, workers, bl.server.Limits {})?
+                    }
+                }
             }
         }
     }

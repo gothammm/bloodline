@@ -186,12 +186,12 @@ The callback URL is then `/auth/acme/callback`.
 
 ## SQLite
 
-A connection of `sql.sqlite.Open` cannot be shared between threads, so each request opens the file:
+`sql.sqlite.Open` cannot be held by a worker thread. `bl.db.share` keeps the database open in tasks of its own, and each request reaches it through `bl.db.FromShared`. See [SQLite](database#sqlite) for the options:
 
 ```blood login-sqlite
 ```
 
-On an M4 Pro, this served about 5,000 requests per second with a login, compared to 30,000 with PostgreSQL on the same machine.
+On an M4 Pro, this served 50,800 requests per second from a signed-in user, compared to 29,900 with PostgreSQL on the same machine.
 
 ## Testing
 

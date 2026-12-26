@@ -15,7 +15,7 @@ Dep {
         rev: "<commit>"
         path: "packages/db"
     }
-    caps: [.Clock, .Net]
+    caps: [.Clock, .Net, .Scheduler]
 }
 ```
 
@@ -108,7 +108,36 @@ To switch from `sql.migrate`, use the owner `schema`. It uses the same table, `s
 
 ## SQLite
 
-`sql.sqlite.Open` owns its connections and cannot be shared with worker threads. It does not need to be: a query reads a local file and does not wait for a network. Run the application with `serve`, and use [multiple processes](processes) that open the same file:
+`sql.sqlite.Open` keeps its connections in the task that opened it, so a worker thread cannot hold it. There are two ways to serve from SQLite. Both can be combined.
+
+### Worker Threads
+
+`bl.db.share` keeps the database open in tasks of its own and passes a handle, `bl.db.Shared`, to its body. Worker threads hold the handle, and `bl.db.FromShared` turns it into the `sql.Db` of a request:
+
+```blood database-sqlite
+```
+
+`share` runs its tasks on `std.tasks.Tasks`. Provide `std.tasks.PoolTasks` in `main`, as for worker threads.
+
+`bl.db.ShareOptions` has two fields:
+
+- `readers` defaults to `4`. That many tasks serve statements that only read and are not part of a transaction. Set `readers` of `sql.sqlite.OpenOptions` to the same number, which opens the file in WAL mode with that many read-only connections. With `0`, the writer serves the reads too.
+- `tx_idle_ms` defaults to `30_000`. A transaction that sends no statement for this long is rolled back, and its later statements fail. This releases the writer if a request stops in the middle of a transaction.
+
+One writer task runs everything else: writes, scripts and transactions.
+
+- A transaction has the writer to itself. A write from another thread waits until the transaction ends, and the waiting statements then run in the order in which they arrived. SQLite allows one writer at a time, so this does not cost throughput.
+- A read inside a transaction runs on the writer and sees the changes of that transaction.
+- Each of the two queues holds 1,024 statements. A thread that adds one more blocks until there is room.
+- Errors of a statement reach the caller unchanged, for example `sql.Error.UniqueViolation`.
+- When the body of `share` ends, the tasks stop. A call through a handle that is still in use fails with `sql.Error.Connection`.
+- `share` works with every `sql.Db`. For PostgreSQL, use the pool instead, which runs statements of different threads at the same time.
+
+On an M4 Pro with 8 worker threads and 4 readers, the [login example](login) served 50,800 requests per second from a signed-in user, with 99% of them under 0.9 ms. Each request reads the session and the user. Opening the file for every request reached 5,400.
+
+### Multiple Processes
+
+Without worker threads, a query runs on the event loop. It reads a local file and does not wait for a network. Run the application with `serve`, and use [multiple processes](processes) that open the same file:
 
 ```text
 provide { sql.sqlite.Open("app.db", sql.sqlite.OpenOptions {}), bl.Log.Stderr, App } {

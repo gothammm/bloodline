@@ -22,7 +22,7 @@ Then pass that layer to `serve_workers_on`, together with `std.tasks.PoolTasks` 
 
 ## Sharing State Between Requests
 
-Worker threads run in parallel, so a `Worker` layer can only hold services that are declared `shareable`. `sql.Db` is not one of them, because it represents a single connection. A `sql.pg.Pool` can be shared, which is why the layer above holds the pool and provides `sql.pg.Pooled(pool)` inside `respond`. Each request checks out a connection and returns it when it is done.
+Worker threads run in parallel, so a `Worker` layer can only hold services that are declared `shareable`. `sql.Db` is not one of them, because it represents a single connection. A `sql.pg.Pool` can be shared, which is why the layer above holds the pool and provides `sql.pg.Pooled(pool)` inside `respond`. Each request checks out a connection and returns it when it is done. For SQLite, `bl.db.share` provides a handle that can be shared in the same way. See [SQLite](database#sqlite).
 
 Host services that are not shareable, such as `std.sys.Env`, are not available in a worker at all. Read [settings](settings) in `main` and pass the values to the layer.
 

@@ -83,3 +83,34 @@ test "notes are listed from a migrated database" {
     }
 }
 // docs: end
+
+// docs: database-sqlite
+pub layer OnSqlite(shared: bl.db.Shared): bl.server.Worker {
+    fn respond(req: bl.Req) -> bl.Resp {
+        provide { bl.db.FromShared(shared), Notes } { bl.Web.respond(req) }
+    }
+}
+
+pub fn serve_sqlite(path: str) needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError, sql.Error } {
+    provide { bl.Log.Stderr, sql.sqlite.Open(path, sql.sqlite.OpenOptions { readers: 4 }) } {
+        let _ = bl.db.migrate(migrations())?
+        bl.db.share(bl.db.ShareOptions { readers: 4 }) { shared =>
+            provide { OnSqlite(shared) } {
+                bl.server.serve_workers_on([127, 0, 0, 1], 8080, bl.server.Workers {}, bl.server.Limits {})?
+            }
+        }
+    }
+}
+// docs: end
+
+test "notes are listed by a worker that shares the database" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+        let _ = bl.db.migrate(migrations())?
+        let _ = sql.exec("INSERT INTO notes (id, body) VALUES (1, 'milk')", [])?
+        let resp = bl.db.share(bl.db.ShareOptions {}) { shared =>
+            provide { OnSqlite(shared) } { bl.server.Worker.respond(bl.Req.get("/notes")) }
+        }
+        assert resp.status == 200
+        assert resp.body.contains("milk")
+    }
+}

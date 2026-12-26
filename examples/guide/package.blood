@@ -9,7 +9,7 @@ Package {
         Dep { name: "bl.server", source: .Path { path: "../../packages/server" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.settings", source: .Path { path: "../../packages/settings" }, caps: [.Env, .Fs, .Stdio] }
         Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
-        Dep { name: "bl.db", source: .Path { path: "../../packages/db" }, caps: [.Clock, .Net] }
+        Dep { name: "bl.db", source: .Path { path: "../../packages/db" }, caps: [.Clock, .Net, .Scheduler] }
         Dep { name: "bl.ratelimit", source: .Path { path: "../../packages/ratelimit" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "bl.mcp", source: .Path { path: "../../packages/mcp" }, caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
         Dep { name: "mcp", source: .Blood }
