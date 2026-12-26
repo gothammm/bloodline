@@ -1,0 +1,117 @@
+/// Tools for agents over HTTP, by the Model Context Protocol (https://modelcontextprotocol.io), on Blood's `mcp`.
+///
+///   "/mcp" => bl.mcp.respond(req, bl.mcp.Server { name: "tasks", version: "1.0.0" }, catalog()?) { event =>
+///       match event {
+///           .CallTool(call) => .Tool(use_tool(call))
+///           _ => .Unknown
+///       }
+///   }
+///
+/// Each request is answered on its own, with JSON. The server keeps no session, so it can restart, and several processes can
+/// share the work. It cannot send anything that was not asked for.
+namespace bl.mcp
+
+pub struct Server {
+    pub name: str
+    pub version: str
+    /// What an agent should know before it uses the tools.
+    pub instructions: str = ""
+    /// The websites whose pages may ask, such as `https://app.example.com`, or `*` for all. Browsers name the website in
+    /// `Origin`, and agents outside of a browser send none. Without this check, any page that somebody opens could use a
+    /// server on that person's own computer.
+    pub origins: Vec<str> = []
+}
+
+/// The answer to an event.
+pub enum Reply {
+    Tool(mcp.Tool.Result)
+    Prompt(mcp.Prompt.Result)
+    Prompts(mcp.Page<mcp.Prompt>)
+    Resources(mcp.Page<mcp.Resource>)
+    Contents(Vec<mcp.Resource.Contents>)
+    /// The id of a `bl.Later` promise. Keep the request, call `respond` with it again when the result is there, and keep the
+    /// promise with the body of that response.
+    Later(str)
+    Failed(jsonrpc.RpcError)
+    /// There is no such prompt or resource.
+    Unknown
+}
+
+/// Answers one message of an agent. What the protocol itself asks is answered here, such as the list of tools, and `handle`
+/// gets the rest: calls of tools, prompts and resources.
+///
+/// Check first who asks, such as with a bearer token.
+pub fn respond(req: bl.Req, server: Server, move catalog: mcp.Catalog, handle: mcp.Event -> Reply from { handle }) -> bl.Resp fails { bl.Fail } {
+    if req.header("origin") is .Some(origin) {
+        if !server.origins.contains("*") && !server.origins.contains(origin) { fail .Forbidden }
+    }
+    // There is nothing to listen to: every answer comes with its question.
+    if req.method != "POST" { fail .MethodNotAllowed("POST") }
+    bl.require_content_type(req, ["application/json"])?
+    let version = req.header("mcp-protocol-version") ?? ""
+    if version != "" && !is_known(version) { fail .BadRequest }
+
+    let instructions: Option<str> = if server.instructions == "" { .None } else { .Some(server.instructions.clone()) }
+    let config = mcp.Session.Config { instructions, ..mcp.Session.Config.new(server.name.clone(), server.version.clone()) }
+    let session = mcp.Session.new(move config, move catalog) catch { _ => fail .Internal }
+    if !begins_alone(req.body) { shake_hands(mut session, version) }
+
+    let event = session.feed(req.body) ?? return answer(mut session)
+    let .Some(id) = call_of(event) else { return answer(mut session) }
+    let status = match handle(event) {
+        .Tool(result) => session.reply_tool(id, move result)
+        .Prompt(result) => session.reply_prompt(id, move result)
+        .Prompts(page) => session.reply_prompts(id, move page)
+        .Resources(page) => session.reply_resources(id, move page)
+        .Contents(contents) => session.reply_resource_contents(id, move contents)
+        .Failed(error) => session.reply_error(id, move error)
+        .Unknown => session.reply_error(id, jsonrpc.RpcError.invalid_params("there is no such thing"))
+        .Later(promise) => return bl.Resp.later(promise, "application/json").with_header("cache-control", "no-store")
+    }
+    // The app answered with another kind of thing than was asked for, such as a prompt for a tool.
+    if status is .Unknown { let _ = session.reply_error(id, jsonrpc.RpcError.internal_error("the server gave a wrong kind of answer")) }
+    answer(mut session)
+}
+
+/// What the session has to say, or a 202 for a message that needs no answer.
+priv fn answer(mut session: mcp.Session) -> bl.Resp {
+    for message in session.take_outbound() {
+        return bl.Resp { body: std.text.from_utf8_lossy(message.bytes.view_of()) }.with_header("content-type", "application/json").with_header("cache-control", "no-store")
+    }
+    bl.Resp.empty(202)
+}
+
+priv fn call_of(event: mcp.Event) -> Option<mcp.CallId> {
+    match event {
+        .CallTool { call } => .Some(call.id)
+        .ListResources { request } => .Some(request.id)
+        .ReadResource { request } => .Some(request.id)
+        .ListPrompts { request } => .Some(request.id)
+        .GetPrompt { request } => .Some(request.id)
+        _ => .None
+    }
+}
+
+priv fn is_known(version: str) -> bool { mcp.Version.parse(version).is_some() }
+
+/// Whether a session can take this as its first message: a greeting, or a request that says its version itself, as all do
+/// since 2026-07-28. What cannot be read is left to the session, which knows how to say so.
+priv fn begins_alone(message: str) -> bool {
+    let doc = std.json.Doc.parse(message) ?? return true
+    let root = doc.root()
+    if root.get("method") is .Some(method) {
+        if method.as_str() is .Some(name) { if name == "initialize" || name == "server/discover" { return true } }
+    }
+    let params = root.get("params") ?? return false
+    let meta = params.get("_meta") ?? return false
+    meta.get("io.modelcontextprotocol/protocolVersion").is_some()
+}
+
+/// Older versions greet once, and then expect to be known. This greets again for every request, so that nothing has to be
+/// kept between two of them.
+priv fn shake_hands(mut session: mcp.Session, version: str) {
+    let agreed = if version == "" { "2025-06-18" } else { version.clone() }
+    let _ = session.feed("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"$agreed\",\"capabilities\":{},\"clientInfo\":{\"name\":\"http\",\"version\":\"1\"}}}")
+    let _ = session.feed("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+    let _ = session.take_outbound()
+}

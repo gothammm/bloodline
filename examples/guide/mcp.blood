@@ -1,0 +1,36 @@
+namespace guide.agents
+
+// docs: mcp
+@derive(std.Json)
+priv struct NewTask { title: str }
+
+priv fn catalog() -> mcp.Catalog fails { mcp.Error } {
+    let schema = mcp.Schema.parse(r#"{"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}"#)?
+    mcp.Catalog.new(tools: [mcp.Tool.new("add_task", "Adds a task to the list.", schema)])?
+}
+
+priv fn use_tool(call: mcp.Tool.Call) -> bl.mcp.Reply {
+    if call.name != "add_task" { return .Unknown }
+    match (try call.decode<NewTask>()) {
+        .Ok(task) => .Tool(mcp.Tool.Result.text("Added ${task.title}."))
+        .Err(_) => .Tool(mcp.Tool.Result.error("A task needs a title."))
+    }
+}
+
+pub fn agents(req: bl.Req) -> bl.Resp fails { bl.Fail } {
+    let server = bl.mcp.Server { name: "tasks", version: "1.0.0", instructions: "Keep titles short." }
+    let tools = catalog() catch { _ => fail .Internal }
+    bl.mcp.respond(req, server, move tools) { event =>
+        match event {
+            .CallTool { call } => use_tool(call)
+            _ => .Unknown
+        }
+    }?
+}
+// docs: end
+
+test "an agent adds a task" {
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_task","arguments":{"title":"Buy milk"}}}"#
+    let resp = agents(bl.Req.post("/mcp", body).with_header("content-type", "application/json"))?
+    assert resp.status == 200 && resp.body.contains("Added Buy milk.")
+}

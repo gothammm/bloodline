@@ -1,0 +1,116 @@
+/// Limits on how often a visitor may do something, on Blood's `ratelimit`.
+///
+///   const LOGIN: bl.ratelimit.Rule = bl.ratelimit.Rule { name: "login", burst: 5, per_minute: 10 }
+///
+///   let who = bl.ratelimit.visitor_of(req, "x-real-ip")
+///   bl.ratelimit.require(LOGIN, who)?      // a 429 when that was too often
+///
+/// Provide `bl.ratelimit.Memory`, which counts in the memory of one process, and `bl.ratelimit.Off` in tests.
+namespace bl.ratelimit
+
+/// How many visitors each rule remembers. One takes a few dozen bytes.
+const MOST_VISITORS: u64 = 50_000
+
+/// `burst` requests at once, and `per_minute` after that. Each `name` counts for itself, so rules with the same name have
+/// to be the same.
+pub struct Rule {
+    pub name: str
+    pub burst: u64
+    pub per_minute: u64
+}
+
+pub service Counter {
+    /// Counts one more request of `who`. Gives 0 when it may go on, and otherwise in how many seconds it may.
+    fn take(rule: Rule, who: str) -> u64
+}
+
+/// Counts in the memory of this process. Several processes each count for themselves.
+pub layer Memory: Counter needs { std.sys.Clock, std.sys.Random } fails { std.os.Errno } {
+    // Visitors choose their names, so the names are hashed with a secret: nobody can pick ones that collide.
+    let secret: std.crypto.SipKey = std.crypto.SipKey.random()?
+    let all: std.sync.Mutex<Map<str, ratelimit.KeyedLimiter<u64>>> = std.sync.Mutex.new(Map.new<str, ratelimit.KeyedLimiter<u64>>())
+
+    fn take(rule: Rule, who: str) -> u64 {
+        let now = std.sys.Clock.now()
+        let key = secret.hash24(who)
+        all.with() { mut limiters =>
+            let limiter = limiters.remove(rule.name) ?? new_limiter(rule) ?? return 0 // only a wrong number of shards fails
+            let decision = limiter.check(key, now) catch {
+                ratelimit.Error.KeyLimitReached => {
+                    // Nobody who is remembered is idle. Forgetting them is better than refusing everybody who is new.
+                    limiter.clear()
+                    limiter.check(key, now) ?? ratelimit.Decision.Allowed
+                }
+                ratelimit.Error.InvalidConfig => ratelimit.Decision.Allowed
+            }
+            limiters.insert(rule.name.clone(), move limiter)
+            match decision {
+                .Allowed => 0
+                .Denied { retry_after_ns } => retry_after_ns / ratelimit.NS_PER_SEC + 1
+                .ExceedsBurst => 60
+            }
+        }
+    }
+}
+
+/// Lets everything through, for tests.
+pub layer Off: Counter { fn take(_rule: Rule, _who: str) -> u64 { 0 } }
+
+/// Counts one more request of `who`, and fails with a 429 when that is too many.
+pub fn require(rule: Rule, who: str) needs { Counter } fails { bl.Fail } {
+    if Counter.take(rule, who) > 0 { fail .TooManyRequests }
+}
+
+/// A layer that limits all requests that come through it. Its 429 says in `Retry-After` when to try again.
+pub fn limit(req: bl.Req, rule: Rule, who: str, next: bl.Req -> bl.Resp from { next }) -> bl.Resp needs { Counter } {
+    let seconds = Counter.take(rule, who)
+    if seconds > 0 { return bl.Fail.TooManyRequests.to_resp().with_header("retry-after", "$seconds") }
+    next(req)
+}
+
+/// Who sent a request, by the header in which your reverse proxy names the address, such as `x-real-ip`,
+/// `cf-connecting-ip` or `x-forwarded-for`. The proxy has to set it on every request, or visitors can name any address.
+///
+/// Of a list only the last address counts: the proxy added that one, and the others came from the visitor. An IPv6
+/// address is cut to its first 64 bits, because one visitor has all addresses that begin with them.
+/// Without the header, everybody is the same visitor.
+pub fn visitor_of(req: bl.Req, header: str) -> str {
+    let sent = req.header(header) ?? return "unknown"
+    let addresses = sent.split(",")
+    network_of(addresses[addresses.len() - 1].trim())
+}
+
+priv fn new_limiter(rule: Rule) -> ratelimit.KeyedLimiter<u64> fails { ratelimit.Error } {
+    let config = ratelimit.KeyedConfig { rate: ratelimit.Rate.per_minute(rule.per_minute), burst: rule.burst, max_keys: MOST_VISITORS }
+    ratelimit.KeyedLimiter.new<u64>(config)?
+}
+
+/// The first four groups of an IPv6 address, an IPv4 address without its port, and any other text as it is.
+priv fn network_of(address: str) -> str {
+    // The longest address has 45 letters.
+    if address.len() > 45 { return "unknown" }
+    if !address.contains(":") { return address.clone() }
+    if address.contains(".") {
+        // An IPv4 address with a port after it, or in the last part of an IPv6 address.
+        for part in address.split(":") { if part.contains(".") { return part.clone() } }
+    }
+    let groups: Vec<str> = []
+    match (try std.text.split_once(address, "::")) {
+        .Ok(parts) => {
+            for group in parts.before.split(":") { if group != "" { groups.push(group.clone()) } }
+            let after: Vec<str> = parts.after.split(":")
+            let known = groups.len() + if parts.after == "" { 0 } else { after.len() }
+            for _ in known..std.num.max(known, 8) { groups.push("0") }
+            for group in after { groups.push(group.clone()) }
+        }
+        .Err(_) => { for group in address.split(":") { groups.push(group.clone()) } }
+    }
+    let out: Vec<str> = []
+    for group in groups {
+        if out.len() == 4 { break }
+        let from: u64 = 0
+        while from + 1 < group.len() && group.byte(from) == '0' { from += 1 }
+        out.push(std.text.lower(group[from..]))
+    }
+    "${std.text.join(out, ":")}::/64"
+}

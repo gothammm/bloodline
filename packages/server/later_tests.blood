@@ -1,0 +1,81 @@
+namespace bl.server
+
+/// `/promise` answers later, `/keep` keeps that promise, `/late` is one that nobody keeps, and `/bye` stops the server.
+priv layer PromisingWeb: bl.Web needs { bl.Later, std.sys.Signals.TestControl } {
+    let promised: std.sync.Mutex<str> = std.sync.Mutex.new("")
+
+    fn respond(req: bl.Req) -> bl.Resp {
+        match req.path {
+            "/promise" => {
+                let id = bl.Later.promise("late", 60_000) ?? ""
+                promised.with() { mut kept => kept = id.clone() }
+                bl.Resp.later(id, "text/plain").with_header("x-kind", "slow")
+            }
+            "/keep" => {
+                let id = promised.with() { kept => kept.clone() }
+                bl.Resp.text(200, "kept ${bl.Later.keep(id, "a".repeat(600_000))}, again ${bl.Later.keep(id, "b")}")
+            }
+            "/late" => bl.Resp.later(bl.Later.promise("late", 1) ?? "", "text/plain")
+            "/unknown" => bl.Resp.later("7", "text/plain")
+            "/wrong" => bl.Resp.later("no number", "text/plain")
+            "/bye" => {
+                std.sys.Signals.Test.inject(std.sys.Signal.Term)
+                bl.Resp.text(200, "bye")
+            }
+            _ => bl.Resp.text(200, "at once")
+        }
+    }
+}
+
+/// Asks for the promise, and sees that others are answered while it is open.
+priv fn wait_for_promise(port: u16) -> str needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, std.tasks.Cancelled } {
+    let _ = fetch(port, "/")?
+    let conn = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    defer { std.sys.Net.close(move conn) ?? () }
+    std.sys.Net.send(conn, std.bytes.of_str("GET /promise HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"))?
+    let heard = std.bytes.Bytes.new()
+    while !std.text.from_utf8_lossy(heard.view_of()).contains("\r\n\r\n") {
+        if std.sys.Net.recv(conn, mut heard)? == 0 { return "closed too early" }
+    }
+    let other = fetch(port, "/")?
+    let early = std.text.from_utf8_lossy(heard.view_of()).contains("aaa")
+    let kept = fetch(port, "/keep")?
+    while !std.text.from_utf8_lossy(heard.view_of()).ends_with("0\r\n\r\n") {
+        if std.sys.Net.recv(conn, mut heard)? == 0 { break }
+    }
+    let text = std.text.from_utf8_lossy(heard.view_of())
+    let late = fetch(port, "/late")?
+    let unknown = fetch(port, "/unknown")?
+    let wrong = fetch(port, "/wrong")?
+    let _ = fetch(port, "/bye")?
+    assert other.ends_with("at once") && !early
+    assert kept.ends_with("kept true, again false")
+    assert late.contains("late") && late.ends_with("0\r\n\r\n")
+    assert !unknown.ends_with("0\r\n\r\n")
+    assert wrong.starts_with("HTTP/1.1 500")
+    assert text.split("a").len() > 600_000
+    std.text.lower(text[0..std.num.min(text.len(), 400)])
+}
+
+test "a promised answer is sent when it is kept, and others are answered before" {
+    provide {
+        std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Test, std.sys.Env.Empty, std.tasks.PoolTasks, std.sys.Random.Live, bl.Log.Off
+    } {
+        provide { http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 1 }), bl.Later.Memory, PromisingWeb } {
+            let port = free_port()?
+            scope {
+                let client = fork {
+                    let heard: Option<str> = try wait_for_promise(port)
+                    heard ?? "the request failed"
+                }
+                let served: Option<()> = try serve_later_on([127, 0, 0, 1], port, Limits {})
+                let heard = std.tasks.Task.join_ok(move client)
+                assert served.is_some()
+                assert heard.starts_with("http/1.1 200")
+                assert heard.contains("content-type: text/plain")
+                assert heard.contains("x-kind: slow")
+            }
+            assert std.sys.Signals.Test.open_count() == 0
+        }
+    }
+}

@@ -1,0 +1,87 @@
+namespace bl.ratelimit
+
+const RULE: Rule = Rule { name: "login", burst: 2, per_minute: 6 }
+
+test "a burst is let through, and then one at a time" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live } {
+        provide { Memory } {
+            assert Counter.take(RULE, "ann") == 0
+            assert Counter.take(RULE, "ann") == 0
+            let wait = Counter.take(RULE, "ann")
+            assert wait > 0 && wait <= 11
+            std.sys.Clock.Test.advance(std.time.seconds(wait.to_i64()))
+            assert Counter.take(RULE, "ann") == 0
+            assert Counter.take(RULE, "ann") > 0
+        }
+    }
+}
+
+test "visitors and rules are counted apart" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live } {
+        provide { Memory } {
+            for _ in 0..2 { require(RULE, "ann")? }
+            assert (try require(RULE, "ann")) is .Err(.TooManyRequests)
+            require(RULE, "bob")?
+            require(Rule { name: "search", burst: 1, per_minute: 1 }, "ann")?
+        }
+    }
+}
+
+test "a rule that never fills up again stays closed" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live } {
+        provide { Memory } {
+            let once = Rule { name: "once", burst: 1, per_minute: 0 }
+            assert Counter.take(once, "ann") == 0
+            std.sys.Clock.Test.advance(std.time.seconds(100_000))
+            assert Counter.take(once, "ann") > 0
+        }
+    }
+}
+
+test "more visitors than are remembered do not lock new ones out" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live } {
+        provide { Memory } {
+            for i in 0..MOST_VISITORS + 10 { assert Counter.take(RULE, "visitor $i") == 0 }
+        }
+    }
+}
+
+priv fn ask() -> bl.Resp needs { Counter } { limit(bl.Req.get("/"), RULE, "ann") { _ => bl.Resp.text(200, "ok") } }
+
+test "the layer answers 429 and says when to come back" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live } {
+        provide { Memory } {
+            assert ask().status == 200
+            assert ask().status == 200
+            let refused = ask()
+            assert refused.status == 429
+            assert (std.num.parse_u64(refused.header("retry-after") ?? "") ?? 0) > 0
+        }
+    }
+}
+
+test "off counts nothing" {
+    provide { Off } { for _ in 0..100 { require(RULE, "ann")? } }
+}
+
+priv fn visitor(value: str) -> str { visitor_of(bl.Req.get("/").with_header("x-real-ip", value), "X-Real-IP") }
+
+test "a visitor is known by the address that the proxy added" {
+    assert visitor("1.2.3.4") == "1.2.3.4"
+    assert visitor("6.6.6.6, 1.2.3.4") == "1.2.3.4"
+    assert visitor_of(bl.Req.get("/"), "x-real-ip") == "unknown"
+    assert visitor("x".repeat(500)) == "unknown"
+}
+
+test "all addresses of one IPv6 network are one visitor" {
+    assert visitor("2a01:1:2:3:4:5:6:7") == "2a01:1:2:3::/64"
+    assert visitor("2A01:0001:2:3::9") == "2a01:1:2:3::/64"
+    assert visitor("2a01::1") == visitor("2a01:0:0:0:9:9:9:9")
+    assert visitor("::1") == "0:0:0:0::/64"
+    assert visitor("2a01:1:2:4::1") != visitor("2a01:1:2:3::1")
+}
+
+test "an IPv4 address is the same with a port, and inside an IPv6 address" {
+    assert visitor("1.2.3.4:5678") == "1.2.3.4"
+    assert visitor("::ffff:1.2.3.4") == "1.2.3.4"
+}

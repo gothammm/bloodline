@@ -81,7 +81,7 @@ Use workers when handlers wait for something: a networked database, an HTTP API 
 
 ## Limitations
 
-- [Live responses](live) are not supported and return a `501`. Use `serve_live_on`.
+- [Live](live) and [late](later) responses are not supported and return a `501`. Use `serve_live_on` or `serve_later_on`.
 - Paths with a `.` or `..` segment, and paths where a segment ends in a dot or a space, return a `404` without reaching your application.
 - A trap in a worker still terminates the process. Combine workers with [multiple processes](processes) to recover from it.
 - On Linux, signals are only blocked in threads that start after `serve_workers_on` opens its signal handler. If you start threads of your own before that call, a `SIGTERM` can terminate the process without draining.

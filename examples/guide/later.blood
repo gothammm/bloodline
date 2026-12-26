@@ -1,0 +1,47 @@
+namespace guide.later
+
+// docs: later
+pub layer Pictures: bl.Web needs { bl.Later } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.recover(try answer(req))
+    }
+}
+
+priv fn answer(req: bl.Req) -> bl.Resp needs { bl.Later } fails { bl.Fail } {
+    match (req.method, req.path) {
+        ("GET", "/picture") => {
+            let id = bl.Later.promise("{\"error\":\"too_slow\"}", 30_000)?
+            // Store the id with a job here, for a worker to pick up.
+            bl.Resp.later(id, "application/json")
+        }
+        ("POST", "/done") => {
+            let id = req.query("id") ?? fail .BadRequest
+            if !bl.Later.keep(id, req.body) { fail .NotFound }
+            bl.Resp.empty(204)
+        }
+        _ => fail .NotFound,
+    }
+}
+// docs: end
+
+// docs: later-serve
+priv fn run() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict } {
+    let topics = http.SseHubConfig { max_topics_per_conn: 1 }
+    provide { bl.Log.Stderr, http.SseHub.Memory(topics), bl.Later.Memory, Pictures } {
+        bl.server.serve_later_on([127, 0, 0, 1], 8080, bl.server.Limits {})?
+    }
+}
+// docs: end
+
+// docs: later-test
+test "a picture is sent when the worker has it" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live } {
+        provide { bl.Later.Memory, Pictures } {
+            let open = bl.Web.respond(bl.Req.get("/picture"))
+            assert bl.Later.collect(open.later) == .Wait
+            assert bl.Web.respond(bl.Req.post("/done?id=${open.later}", "{\"ok\":true}")).status == 204
+            assert bl.Later.collect(open.later) == .Piece { text: "{\"ok\":true}", last: true }
+        }
+    }
+}
+// docs: end

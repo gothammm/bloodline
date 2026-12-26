@@ -1,6 +1,12 @@
 title: Upgrading
 lead: Migrate an application to a newer version of Bloodline.
 
+## From 0.3 to 0.4
+
+Version 0.4 adds [late responses](later), [rate limits](ratelimit) and [tools for agents](mcp). Applications that do not use live updates need no changes.
+
+- **Live updates**: every live response now starts with an event named `bl-open`, and has the header `content-encoding: identity` unless you set another one. Remove your own first event if you sent one to get past a proxy. A client that treats every event alike has to ignore this one.
+
 ## From 0.2 to 0.3
 
 Version 0.3 adds [settings](settings), [multiple processes](processes), [worker threads](workers), [live updates](live) and [readiness checks](operations#readiness), and handles requests faster. Most applications only need to change their manifest.

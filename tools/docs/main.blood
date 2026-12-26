@@ -13,7 +13,7 @@ priv struct Group { name: str, pages: Vec<str> }
 priv fn groups() -> Vec<Group> {
     [
         Group { name: "Learn", pages: ["start", "api", "routing", "handlers", "layers"] }
-        Group { name: "Build", pages: ["sessions", "files", "live", "typescript", "testing"] }
+        Group { name: "Build", pages: ["sessions", "files", "live", "later", "ratelimit", "mcp", "typescript", "testing"] }
         Group { name: "Run", pages: ["settings", "database", "processes", "workers", "operations", "limits", "upgrading"] }
         Group { name: "Example", pages: ["tasks"] }
     ]

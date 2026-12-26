@@ -1,0 +1,97 @@
+namespace bl.mcp
+
+@derive(std.Json) priv struct Greeting { name: str }
+
+priv fn catalog() -> mcp.Catalog fails { mcp.Error } {
+    let schema = mcp.Schema.parse(r#"{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}"#)?
+    mcp.Catalog.new(tools: [mcp.Tool.new("greet", "Says hello.", schema)], resources: .Dynamic, prompts: .Dynamic)?
+}
+
+priv fn use_it(event: mcp.Event) -> Reply {
+    match event {
+        .CallTool { call } => match call.name {
+            "greet" => match (try call.decode<Greeting>()) {
+                .Ok(args) => if args.name == "slow" { .Later("42") } else if args.name == "wrong" { .Contents([]) } else { .Tool(mcp.Tool.Result.text("Hello, ${args.name}!")) }
+                .Err(_) => .Tool(mcp.Tool.Result.error("name is missing"))
+            }
+            _ => .Unknown
+        }
+        .ListPrompts { .. } => .Prompts(mcp.Page<mcp.Prompt> { items: [mcp.Prompt { name: "review" }] })
+        .GetPrompt { request } => if request.name == "review" { .Prompt(mcp.Prompt.Result { messages: [mcp.Prompt.Message { role: .User, content: .Text("Look at it.") }] }) } else { .Unknown }
+        .ListResources { .. } => .Resources(mcp.Page<mcp.Resource> { items: [mcp.Resource { uri: "note:1", name: "One" }] })
+        .ReadResource { request } => if request.uri == "note:1" { .Contents([.Text { uri: "note:1", text: "first" }]) } else { .Failed(mcp.resource_not_found(request.uri)) }
+        _ => .Unknown
+    }
+}
+
+priv fn send(req: bl.Req, server: Server = Server { name: "greeter", version: "1.0.0", instructions: "Be kind." }) -> bl.Resp {
+    bl.recover(try respond(req, server, catalog() ?? return bl.Resp.empty(599)) { event => use_it(event) })
+}
+
+priv fn post(body: str) -> bl.Req { bl.Req.post("/mcp", body.clone()).with_header("content-type", "application/json") }
+
+priv fn ask(method: str, params: str) -> str { send(post("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"$method\",\"params\":$params}")).body }
+
+const HELLO: str = r#"{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"x","version":"1"}}"#
+
+test "an agent is greeted" {
+    let body = ask("initialize", HELLO)
+    assert body.contains("\"id\":7") && body.contains("\"protocolVersion\":\"2025-06-18\"")
+    assert body.contains("greeter") && body.contains("Be kind.")
+    let done = send(post(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#))
+    assert done.status == 202 && done.body == ""
+}
+
+test "tools work without a session between requests" {
+    assert ask("tools/list", "{}").contains("\"greet\"")
+    let body = ask("tools/call", r#"{"name":"greet","arguments":{"name":"Ada"}}"#)
+    assert body.contains("Hello, Ada!") && body.contains("\"id\":7") && !body.contains("isError\":true")
+    assert ask("tools/call", r#"{"name":"greet","arguments":{}}"#).contains("\"isError\":true")
+    assert ask("tools/call", r#"{"name":"nope","arguments":{}}"#).contains("\"error\"")
+}
+
+test "a request that names its version itself needs no greeting" {
+    let meta = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#
+    let body = ask("tools/call", "{\"name\":\"greet\",\"arguments\":{\"name\":\"Ada\"},$meta}")
+    assert body.contains("Hello, Ada!") && body.contains("\"resultType\":\"complete\"")
+    assert ask("server/discover", "{$meta}").contains("2026-07-28")
+}
+
+test "prompts and resources can be found out for each request" {
+    assert ask("prompts/list", "{}").contains("review")
+    assert ask("prompts/get", r#"{"name":"review"}"#).contains("Look at it.")
+    assert ask("prompts/get", r#"{"name":"nope"}"#).contains("-32602")
+    assert ask("resources/list", "{}").contains("note:1")
+    assert ask("resources/read", r#"{"uri":"note:1"}"#).contains("first")
+    assert ask("resources/read", r#"{"uri":"note:2"}"#).contains("-32002")
+}
+
+test "a slow tool is a promise, which the same request keeps" {
+    let req = post(r#"{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"greet","arguments":{"name":"slow"}}}"#)
+    let open = send(req)
+    assert open.later == "42" && (open.header("content-type") ?? "") == "application/json"
+    let kept = respond(req, Server { name: "greeter", version: "1.0.0" }, catalog()?) { _ => .Tool(mcp.Tool.Result.text("done")) }?
+    assert kept.body.contains("\"id\":\"a\"") && kept.body.contains("done")
+}
+
+test "an answer of the wrong kind is an error, and not silence" {
+    assert ask("tools/call", r#"{"name":"greet","arguments":{"name":"wrong"}}"#).contains("-32603")
+}
+
+test "what is no request is told so" {
+    assert send(post("{")).body.contains("-32700")
+    assert send(post("[]")).body.contains("-32600")
+    assert ask("nope", "{}").contains("-32601")
+    assert send(bl.Req.get("/mcp")).status == 405
+    assert send(bl.Req.post("/mcp", "{}").with_header("content-type", "text/plain")).status == 415
+    assert send(post("{}").with_header("mcp-protocol-version", "1999-01-01")).status == 400
+}
+
+test "a website may only ask when it is on the list" {
+    let from = post(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#).with_header("origin", "https://a.example")
+    assert send(from).status == 403
+    let one = Server { name: "x", version: "1", origins: ["https://a.example"] }
+    assert send(from, one).status == 200
+    assert send(post("{}").with_header("origin", "https://a.example.evil"), one).status == 403
+    assert send(from, Server { name: "x", version: "1", origins: ["*"] }).status == 200
+}
