@@ -132,6 +132,31 @@ test "requests over the limit, and those that wait too long, are a 503" {
     }
 }
 
+test "inline paths are answered while all threads are busy, and only for GET and HEAD" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker } {
+        let said = serving(Workers { threads: 1, max_in_flight: 1, inline: ["/quick", "/live"] }) { port =>
+            scope {
+                let _ = get(port, "/warm")
+                let slow = fork { get(port, "/slow") }
+                nap(100)
+                // Two on one connection: an inline answer must not close it.
+                let quick = send(port, b"GET /quick?q=a HTTP/1.1\r\nHost: a\r\n\r\nGET /quick?q=b HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+                let head = send(port, b"HEAD /quick HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+                let live = get(port, "/live")
+                // These need the thread, which is taken.
+                let post = send(port, b"POST /quick HTTP/1.1\r\nHost: a\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                let spelled = get(port, "/qu%69ck")
+                let other = get(port, "/quick/")
+                let ran = std.tasks.Task.join_ok(move slow)
+                let after = send(port, b"POST /quick HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi")
+                let both = quick.contains("GET /quick q=a") && quick.contains("GET /quick q=b")
+                "$both ${head[9..12]} ${head.contains("HEAD /quick")} ${live[9..12]} ${post[9..12]} ${spelled[9..12]} ${other[9..12]} ${ran[9..12]} ${after.contains("POST /quick q= body=hi")}"
+            }
+        }?
+        assert said == "true 200 false 501 503 503 503 200 true"
+    }
+}
+
 test "what a worker cannot serve is refused" {
     provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Live, std.sys.SystemProcess, DeskMem, DeskWorker } {
         let said = serving(Workers {}) { port =>
@@ -148,7 +173,7 @@ test "what a worker cannot serve is refused" {
 
 test "serve_workers_on refuses settings that cannot work" {
     provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Test, std.sys.Env.Empty, bl.Log.Off, DeskMem, DeskWorker } {
-        for bad in [Workers { threads: 0 }, Workers { max_in_flight: 0 }, Workers { threads: 100_000 }] {
+        for bad in [Workers { threads: 0 }, Workers { max_in_flight: 0 }, Workers { threads: 100_000 }, Workers { inline: ["/tasks/{id}"] }, Workers { inline: ["/files/*"] }, Workers { inline: ["quick"] }] {
             let served: Option<()> = try serve_workers_on([127, 0, 0, 1], 0, bad, Limits {})
             assert served.is_none()
         }

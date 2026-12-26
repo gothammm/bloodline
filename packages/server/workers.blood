@@ -14,7 +14,6 @@ pub shareable service Worker {
     fn respond(req: bl.Req) -> bl.Resp
 }
 
-@derive(Copy)
 pub struct Workers {
     /// How many requests run at once.
     pub threads: u64 = 4
@@ -22,13 +21,21 @@ pub struct Workers {
     pub max_in_flight: u64 = 256
     /// How long a request may wait for a thread before it is a 503, in milliseconds.
     pub queue_timeout_ms: u64 = 5_000
+    /// Paths whose GET and HEAD requests run on the event loop instead, which is faster and works
+    /// while all threads are busy. Their handlers must not block. A path has to be exact: one with a
+    /// `{param}` could also match a request that your router gives to another, blocking route.
+    pub inline: Vec<str> = []
 }
 
-/// Listens on an IPv4 address until SIGINT or SIGTERM, and runs every request on a worker thread.
+/// Listens on an IPv4 address until SIGINT or SIGTERM, and runs every request on a worker thread,
+/// except those for `workers.inline`.
 /// Provide `std.tasks.PoolTasks` for the threads.
 /// `limits.heartbeat_ms` and `limits.waiting` have no effect: a live response is a 501 here.
 pub fn serve_workers_on(address: [u8; 4], port: u16, workers: Workers, limits: Limits, readiness: Option<Readiness> = .None) needs { Worker, bl.Log, std.tasks.Tasks, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError } {
     if workers.threads == 0 || workers.max_in_flight == 0 { fail std.sys.io(.Invalid, "worker threads and max_in_flight must be at least 1") }
+    for path in workers.inline {
+        if !exact(path) { fail std.sys.io(.Invalid, "inline path $path: must start with / and have no parameters") }
+    }
     // Before the threads start: on Linux a thread only inherits a blocked signal, and one that does
     // not have it blocked would end the process instead of letting it drain.
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
@@ -47,7 +54,7 @@ pub fn serve_workers_on(address: [u8; 4], port: u16, workers: Workers, limits: L
             let running = fork { pool.run() }
             defer pool.close()
             let result: Option<std.sys.IoError> = try {
-                provide { LeavingCell, http.WorkerLane.FromPool(pool), WorkerRoutes(limits.body, path_of(readiness)) } {
+                provide { LeavingCell, http.WorkerLane.FromPool(pool), WorkerRoutes(limits.body, path_of(readiness), workers.inline.clone()) } {
                     run_server(move server, signals, readiness, place)?
                 }
                 .None
@@ -65,8 +72,16 @@ pub fn serve_workers_on(address: [u8; 4], port: u16, workers: Workers, limits: L
 
 priv const METHODS: [http.Method; 9] = [.Get, .Head, .Post, .Put, .Delete, .Patch, .Options, .Trace, .Query]
 
-/// Sends every request to the workers.
-priv layer WorkerRoutes(max_body: u64, ready: Option<str>): http.Exchange needs { bl.Log, Leaving } {
+/// Whether `http` takes this as a path to compare as it is, without a pattern in it.
+priv fn exact(path: str) -> bool {
+    path.starts_with("/") && !path.contains("{") && !path.contains("}") && !path.contains("*")
+}
+
+/// The ids of the inline routes start here, above those of all others.
+priv const INLINE_ID: u32 = 1_000
+
+/// Sends every request to the workers, except the health check and the inline paths.
+priv layer WorkerRoutes(max_body: u64, ready: Option<str>, inline: Vec<str>): http.Exchange needs { Worker, bl.Log, Leaving } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         let id: u32 = 0
         if ready is .Some(path) {
@@ -80,11 +95,22 @@ priv layer WorkerRoutes(max_body: u64, ready: Option<str>): http.Exchange needs 
             id += 1 // each route needs an id of its own
             b.add_with_plan(method, "/*path", id, http.BodyPlan.Worker { max_bytes: .Some(max_body) })?
         }
+        id = INLINE_ID
+        for path in inline {
+            if ready is .Some(taken) { if taken == path { continue } }
+            // All methods, because `http` picks the path first and would refuse the missing ones.
+            for method in METHODS {
+                id += 1
+                let plan: http.BodyPlan = if method == .Get || method == .Head { .Buffer { max_bytes: .Some(max_body) } } else { .Worker { max_bytes: .Some(max_body) } }
+                b.add_with_plan(method, path, id, plan)?
+            }
+        }
     }
 
-    /// The health check, or a path that the pattern above does not match, such as one with a `..`
-    /// segment. The latter must not reach the app here, where it would block the event loop.
-    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+    /// An inline path, the health check, or a path that the pattern above does not match, such as one with a `..`
+    /// segment. The last must not reach the app here, where it would block the event loop.
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if meta.route_id > INLINE_ID && meta.route_id != http.NO_ROUTE { return http.Outcome.Reply(work(req)) }
         if ready is .Some(path) { if probe(path, req) is .Some(res) { return http.Outcome.Reply(res.clone()) } }
         http.Outcome.Reply(write_response(bl.access_log(bl.Req { trace_id: "untraced", ..read_head(req) }) { r =>
             bl.secure_headers(r) { _ => bl.Fail.NotFound.to_resp() }
@@ -97,11 +123,15 @@ priv layer WorkerAdapter(queue_timeout_ms: u64): http.WorkerHandler needs { Work
         if now_ms().saturating_sub(meta.start_ns / 1_000_000) > queue_timeout_ms {
             return http.Outcome.Reply(http.Response.empty(503).with_added_header("retry-after", "1"))
         }
-        let head = read_head(req)
-        let resp = match (try std.text.from_utf8_slice(req.body_bytes())) {
-            .Ok(body) => Worker.respond(bl.Req { body, ..head })
-            .Err(_) => bl.secure_headers(head) { _ => bl.Fail.BadRequest.to_resp() }
-        }
-        http.Outcome.Reply(if resp.topic == "" { write_response(resp) } else { http.Response.empty(501) })
+        http.Outcome.Reply(work(req))
     }
+}
+
+priv fn work(req: http.Request) -> http.Response needs { Worker } {
+    let head = read_head(req)
+    let resp = match (try std.text.from_utf8_slice(req.body_bytes())) {
+        .Ok(body) => Worker.respond(bl.Req { body, ..head })
+        .Err(_) => bl.secure_headers(head) { _ => bl.Fail.BadRequest.to_resp() }
+    }
+    if resp.topic == "" { write_response(resp) } else { http.Response.empty(501) }
 }

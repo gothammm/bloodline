@@ -36,6 +36,22 @@ bl.server.Workers { threads: 16 }
 
 Threads are only useful if each has a connection to work with, so give the connection pool at least the same size. When you also run [multiple processes](processes), both numbers apply per process.
 
+## Inline Paths
+
+Handlers that never block do not need a thread. List their paths in `inline` to run them on the event loop:
+
+```text
+bl.server.Workers { threads: 8, inline: ["/healthz", "/version"] }
+```
+
+An inline request avoids the cost of changing threads, and is not affected by [load shedding](workers#load-shedding). It is answered even when every thread is blocked and the queue is full. It still goes through your `Worker` layer, so your application does not need to distinguish between the two. `sql.pg.Pooled` only checks out a connection for a query, so providing it does not block.
+
+- Only `GET` and `HEAD` requests run inline. Other methods for the same path run on a worker thread.
+- Paths must be exact. A path with a parameter, such as `/tasks/{id}`, is rejected at startup, because it could also match a request that your router resolves to a different route.
+- A percent-encoded spelling of the path, such as `/health%7A`, runs on a worker thread.
+
+> An inline handler that blocks holds up every other request in the process. Do not query a database or call another service in one.
+
 ## Load Shedding
 
 Requests that cannot start immediately wait in a queue. Two options limit it, and requests past either limit receive a `503` with a `Retry-After` header:
@@ -57,8 +73,9 @@ Handing a request to another thread has a cost. The numbers below are from an M4
 
 | | Requests per second | p99 |
 |---|---|---|
-| `serve` | 139,000 | 0.8 ms |
-| `serve_workers_on` | 86,000 | 5.5 ms |
+| `serve` | 145,000 | 0.7 ms |
+| `serve_workers_on`, inline path | 140,000 | 0.8 ms |
+| `serve_workers_on` | 97,000 | 1.1 ms |
 
 Use workers when handlers wait for something: a networked database, an HTTP API or a slow disk. Stay with `serve` when they do not, and scale with [multiple processes](processes) instead.
 

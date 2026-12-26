@@ -140,7 +140,7 @@ Because our packages have no special access, anybody can write one that works ju
 ## Stage 1: use the whole machine, and survive a crash
 
 - **Multiple processes** (done: `bl.server.processes`). A parent starts one server per core on the same port, watches them, and starts a dead one again with a growing pause. This gives us all cores and limits a trap to one process. [hyper-blood](https://github.com/tunnckoCoreHQ/hyper-blood/pull/89) measured this approach under load with one trap a second: 95% of requests lost without a parent, 0.07% with a parent and four children.
-- **Slow handlers off the network thread** (done: `bl.server.serve_workers_on`; choosing it per route is still open), on a pool of workers. A route says whether it blocks, and quick ones stay where they are.
+- **Slow handlers off the network thread** (done: `bl.server.serve_workers_on`), on a pool of workers. Every request runs there, except those for the exact paths in `Workers.inline`, which stay on the network thread. With all threads blocked, an inline path has a p99 of 0.24 ms. Paths with parameters are refused: `http` and `bl.Router` can disagree about which route a path such as `/tasks/exp%6Frt` belongs to, and a blocking handler could end up on the network thread.
 - **Refuse early.** When all workers are busy and the queue is full, answer 503 with `Retry-After`, instead of letting everyone wait.
 - **Deadlines.** Each request gets one, and database calls and jobs further down respect it.
 - **A clean stop** (done: `bl.server.Readiness`). SIGTERM turns `/readyz` to 503, and the server goes on for a few seconds before it finishes open requests and returns. `bl.db` closes its pools after that.
