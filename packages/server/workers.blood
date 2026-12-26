@@ -30,7 +30,7 @@ pub struct Workers {
 /// Listens on an IPv4 address until SIGINT or SIGTERM, and runs every request on a worker thread,
 /// except those for `workers.inline`.
 /// Provide `std.tasks.PoolTasks` for the threads.
-/// `limits.heartbeat_ms` and `limits.waiting` have no effect: a live response is a 501 here.
+/// `limits.heartbeat_ms` and `limits.waiting` have no effect: a live response, or one that comes later, is a 501 here.
 pub fn serve_workers_on(address: [u8; 4], port: u16, workers: Workers, limits: Limits, readiness: Option<Readiness> = .None) needs { Worker, bl.Log, std.tasks.Tasks, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError } {
     if workers.threads == 0 || workers.max_in_flight == 0 { fail std.sys.io(.Invalid, "worker threads and max_in_flight must be at least 1") }
     for path in workers.inline {
@@ -133,5 +133,5 @@ priv fn work(req: http.Request) -> http.Response needs { Worker } {
         .Ok(body) => Worker.respond(bl.Req { body, ..head })
         .Err(_) => bl.secure_headers(head) { _ => bl.Fail.BadRequest.to_resp() }
     }
-    if resp.topic == "" { write_response(resp) } else { http.Response.empty(501) }
+    if resp.topic == "" && resp.later == "" { write_response(resp) } else { http.Response.empty(501) }
 }

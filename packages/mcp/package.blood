@@ -1,0 +1,11 @@
+/// Tools for agents over HTTP, by the Model Context Protocol, on Blood's `mcp`.
+Package {
+    name: "bl.mcp"
+    version: "0.3.0"
+    caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "bl", caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
+        Dep { name: "jsonrpc", source: .Blood }
+        Dep { name: "mcp", source: .Blood }
+    ]
+}

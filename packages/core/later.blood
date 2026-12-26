@@ -1,0 +1,128 @@
+/// Answers that come later: a handler returns at once, and what it promised is sent when somebody else has it, such as a
+/// worker in another process that takes a picture.
+///
+///   // GET /picture
+///   let id = bl.Later.promise("{\"error\":\"too_slow\"}", 30_000)?
+///   start_job(id)
+///   bl.Resp.later(id, "application/json")
+///
+///   // when the job is done, in another request
+///   bl.Later.keep(id, answer)
+///
+/// Other requests are answered in the meantime. Serve the app with `bl.server.serve_later_on`.
+namespace bl
+
+/// How much of an answer is sent at once. `http` gives up a response with a much larger piece.
+priv const PIECE: u64 = 256_000
+
+/// What there is to send for a promise.
+@derive(Eq, Show)
+pub enum LaterStep {
+    /// Nothing yet.
+    Wait
+    Piece { text: str, last: bool }
+    /// There is no such promise, or all of its answer was sent.
+    Gone
+}
+
+pub service Later {
+    /// Promises an answer, and gives the id to keep it with. When nobody has kept it after `patience_ms`, `late` is sent.
+    fn promise(late: str, patience_ms: u64) -> str fails { Fail }
+    /// Gives the answer. False when nobody waits for it any more, or when there is one already.
+    fn keep(id: str, answer: str) -> bool
+    /// The next piece of the answer. The server calls this.
+    fn collect(id: str) -> LaterStep
+}
+
+/// `pieces` holds the answer from its last piece to its first, and is empty until there is one.
+priv struct Promise { late: str, patience_ns: u64, until: u64, pieces: Vec<str> }
+
+/// Keeps promises in the memory of this process.
+pub layer Later.Memory: Later needs { std.sys.Clock, std.sys.Random } {
+    let all: std.sync.Mutex<Map<str, Promise>> = std.sync.Mutex.new(Map.new<str, Promise>())
+
+    fn promise(late: str, patience_ms: u64) -> str fails { Fail } {
+        // A number, because `http` knows an open response by one.
+        let raw = std.sys.Random.bytes(8) ?? fail .Internal
+        let number: u64 = 0
+        for byte in raw { number = (number << 8) | byte.to_u64() }
+        let id = "$number"
+        let now = std.sys.Clock.now()
+        let patience_ns = patience_ms.saturating_mul(1_000_000)
+        all.with() { mut promises =>
+            forget_abandoned(mut promises, now)
+            promises.insert(id.clone(), Promise { late: late.clone(), patience_ns, until: now.saturating_add(patience_ns), pieces: [] })
+        }
+        id
+    }
+
+    fn keep(id: str, answer: str) -> bool {
+        let now = std.sys.Clock.now()
+        all.with() { mut promises =>
+            let promise = promises.remove(id) ?? return false
+            let waiting = promise.pieces.is_empty() && now < promise.until
+            if waiting {
+                promise.pieces = last_to_first(answer)
+                promise.until = now.saturating_add(promise.patience_ns)
+            }
+            promises.insert(id.clone(), move promise)
+            waiting
+        }
+    }
+
+    fn collect(id: str) -> LaterStep {
+        let now = std.sys.Clock.now()
+        all.with() { mut promises =>
+            let promise = promises.remove(id) ?? return .Gone
+            if promise.pieces.is_empty() {
+                if now < promise.until {
+                    promises.insert(id.clone(), move promise)
+                    return .Wait
+                }
+                return .Piece { text: promise.late.clone(), last: true }
+            }
+            let text = promise.pieces.pop() ?? ""
+            let last = promise.pieces.is_empty()
+            if !last {
+                // Whoever is still reading keeps the rest alive, however slow the connection is.
+                promise.until = now.saturating_add(promise.patience_ns)
+                promises.insert(id.clone(), move promise)
+            }
+            .Piece { text, last }
+        }
+    }
+}
+
+/// Makes no promises. For apps that are served without them.
+pub layer Later.Off: Later {
+    fn promise(_late: str, _patience_ms: u64) -> str fails { Fail } { fail .NotImplemented }
+    fn keep(_id: str, _answer: str) -> bool { false }
+    fn collect(_id: str) -> LaterStep { .Gone }
+}
+
+/// Keeps the response open until the promise is kept. The status is sent before the answer is known, so it is always 200,
+/// and the answer has to say itself whether it is a failure.
+pub fn Resp.later(id: str, content_type: str) -> Resp {
+    Resp { later: id.clone() }.with_header("content-type", content_type)
+}
+
+/// Drops promises whose connection closed, which nobody collects. One minute more than they wait is enough to tell.
+priv fn forget_abandoned(mut promises: Map<str, Promise>, now: u64) {
+    for id in promises.keys() {
+        if promises.get_view(id) is .Some(promise) {
+            if promise.until.saturating_add(60_000_000_000) < now { let _ = promises.remove(id) }
+        }
+    }
+}
+
+priv fn last_to_first(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let end = text.len()
+    while end > PIECE {
+        let from = text.floor_char_boundary(end - PIECE)
+        out.push(text[from..end].clone())
+        end = from
+    }
+    out.push(text[0..end].clone())
+    out
+}

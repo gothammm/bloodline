@@ -1,0 +1,33 @@
+namespace guide.ratelimit
+
+// docs: ratelimit
+const LOGIN: bl.ratelimit.Rule = bl.ratelimit.Rule { name: "login", burst: 5, per_minute: 10 }
+
+priv fn log_in(req: bl.Req) -> bl.Resp needs { bl.ratelimit.Counter } fails { bl.Fail } {
+    let visitor = bl.ratelimit.visitor_of(req, "x-real-ip")
+    bl.ratelimit.require(LOGIN, visitor)?
+    bl.Resp.text(200, "welcome")
+}
+// docs: end
+
+// docs: ratelimit-layer
+const ALL: bl.ratelimit.Rule = bl.ratelimit.Rule { name: "all", burst: 100, per_minute: 600 }
+
+pub layer App: bl.Web needs { bl.ratelimit.Counter } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.ratelimit.limit(req, ALL, bl.ratelimit.visitor_of(req, "x-real-ip")) { req =>
+            bl.recover(try log_in(req))
+        }
+    }
+}
+// docs: end
+
+test "the sixth login in a row is refused" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live } {
+        provide { bl.ratelimit.Memory, App } {
+            let req = bl.Req.post("/login", "").with_header("x-real-ip", "1.2.3.4")
+            for _ in 0..5 { assert bl.Web.respond(req).status == 200 }
+            assert bl.Web.respond(req).status == 429
+        }
+    }
+}

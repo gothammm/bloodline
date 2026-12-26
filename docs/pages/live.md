@@ -17,6 +17,8 @@ const events = new EventSource("/events")
 events.addEventListener("message", (e) => console.log(e.data))
 ```
 
+Every live response starts with an event named `bl-open`. Browsers and proxies can hold a response back until its body begins, so the server sends something immediately. `EventSource` ignores the event unless you listen for it.
+
 The second argument of `send` is the event name that `addEventListener` refers to. `send` returns the number of listeners it reached.
 
 ## Serving Live Responses

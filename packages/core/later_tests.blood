@@ -1,0 +1,93 @@
+namespace bl
+
+/// Collects all of an answer that is there.
+priv fn whole(id: str) -> (str, u64) needs { Later } {
+    let text = ""
+    let pieces: u64 = 0
+    loop {
+        match Later.collect(id) {
+            .Piece { text: part, last } => {
+                text.push(part)
+                pieces += 1
+                if last { return (text, pieces) }
+            }
+            _ => return ("nothing", pieces)
+        }
+    }
+}
+
+test "a promise is waited for, kept once, and collected once" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live } {
+        provide { Later.Memory } {
+            let id = Later.promise("late", 1000)?
+            assert Later.collect(id) == .Wait
+            assert Later.keep(id, "hello")
+            assert !Later.keep(id, "again")
+            assert Later.collect(id) == .Piece { text: "hello", last: true }
+            assert Later.collect(id) == .Gone
+            assert !Later.keep(id, "too late")
+        }
+    }
+}
+
+test "an empty answer is an answer" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live } {
+        provide { Later.Memory } {
+            let id = Later.promise("late", 1000)?
+            assert Later.keep(id, "")
+            assert Later.collect(id) == .Piece { text: "", last: true }
+        }
+    }
+}
+
+test "when nobody keeps a promise in time, its reader is told" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live } {
+        provide { Later.Memory } {
+            let id = Later.promise("late", 1000)?
+            std.sys.Clock.Test.advance(std.time.millis(999))
+            assert Later.collect(id) == .Wait
+            std.sys.Clock.Test.advance(std.time.millis(1))
+            assert !Later.keep(id, "hello")
+            assert Later.collect(id) == .Piece { text: "late", last: true }
+            assert Later.collect(id) == .Gone
+        }
+    }
+}
+
+test "a long answer comes in pieces that do not split a letter" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live } {
+        provide { Later.Memory } {
+            let id = Later.promise("late", 1000)?
+            let long = "a${"é".repeat(300_000)}"
+            assert Later.keep(id, long)
+            let (text, pieces) = whole(id)
+            assert text == long
+            assert pieces == 3
+        }
+    }
+}
+
+test "a slow reader gets the rest, and an abandoned promise is forgotten" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live } {
+        provide { Later.Memory } {
+            let slow = Later.promise("late", 1000)?
+            let left = Later.promise("late", 1000)?
+            assert Later.keep(slow, "x".repeat(600_000))
+            for _ in 0..2 {
+                std.sys.Clock.Test.advance(std.time.seconds(50))
+                let _ = Later.promise("late", 1000)?
+                assert Later.collect(slow) is .Piece { .. }
+            }
+            assert Later.collect(left) == .Gone
+            assert Later.collect(slow) is .Piece { last: true, .. }
+        }
+    }
+}
+
+test "without a server for them, there are no promises" {
+    provide { Later.Off } {
+        assert (try Later.promise("late", 1000)).is_err()
+        assert !Later.keep("1", "hello")
+        assert Later.collect("1") == .Gone
+    }
+}

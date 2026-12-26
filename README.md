@@ -78,7 +78,7 @@ sh scripts/check.sh    # run the checks CI runs
 CI also measures which lines the tests run, with [Bloodwork](https://github.com/gothammm/bloodwork), and fails below 90%. To see the missed lines, build it as its README shows and run:
 
 ```sh
-bloodwork packages/core packages/server packages/settings packages/db \
+bloodwork packages/core packages/server packages/settings packages/db packages/ratelimit packages/mcp \
     --exclude packages/core/bench.blood --exclude packages/server/bench.blood
 ```
 
@@ -97,6 +97,8 @@ blood build docs.main -o bin/docs && bin/docs
 | `packages/server/` | serves an app over HTTP, with multiple processes and worker threads |
 | `packages/settings/` | settings from the environment and `.env` files |
 | `packages/db/` | deadlines, a circuit breaker, warnings and migrations for any `sql.Db` |
+| `packages/ratelimit/` | limits on how often a visitor can call a route |
+| `packages/mcp/` | tools for AI agents, with the Model Context Protocol |
 | `examples/guide/` | the Blood samples in the documentation, with tests |
 | `examples/api/` | a JSON API built with annotations |
 | `examples/tasks/` | a task list with SQLite and sessions |

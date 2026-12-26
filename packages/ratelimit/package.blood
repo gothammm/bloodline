@@ -1,0 +1,10 @@
+/// Limits on how often a visitor may do something, on Blood's `ratelimit`.
+Package {
+    name: "bl.ratelimit"
+    version: "0.3.0"
+    caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "bl", caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio] }
+        Dep { name: "ratelimit", source: .Blood }
+    ]
+}

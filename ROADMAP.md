@@ -69,6 +69,8 @@ packages/
   bus/       bl.bus      pub/sub: memory or database      needs core, and db only for the database
   events/    bl.events   lasting events                   needs jobs
   mail/      bl.mail     sending email                    needs core
+  ratelimit/ bl.ratelimit limits per visitor              needs core
+  mcp/       bl.mcp     tools for AI agents               needs core
   cache/     bl.cache    memory or database               needs core, and db only for the database
 ```
 
@@ -314,7 +316,8 @@ With `Memory`, a message does not leave its process. An app that needs its messa
 
 ## Stage 6: the rest of a backend
 
-- **Middleware**: CORS, rate limits, compression, body limits per route, request timeouts, idempotency keys, bearer tokens and JWT.
+- **Rate limits** (done in memory: `bl.ratelimit`). Open: counts that several processes share.
+- **Middleware**: CORS, compression, body limits per route, request timeouts, idempotency keys, bearer tokens and JWT.
 - **Cache**: `bl.cache` in memory or the database. When many requests miss the same key, one of them does the work.
 - **OpenAPI** from the annotations, and a page to try the API.
 - **Uploads** and binary bodies, streamed to disk or S3.

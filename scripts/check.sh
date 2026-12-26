@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 blood pkg fetch # a fresh clone has none of the locked packages yet
 blood check
 # Only the framework: warnings in the examples and the docs server make a full lint exit with 1.
-blood lint packages/core packages/server packages/settings packages/db
+blood lint packages/core packages/server packages/settings packages/db packages/ratelimit packages/mcp
 blood test
 
 # `blood check` and `blood test` can both pass on a `main` that does not build, so build them all.

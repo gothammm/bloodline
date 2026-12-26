@@ -49,6 +49,8 @@ test "a live response stays open for events, and ends with the server" {
                 assert heard.starts_with("http/1.1 200")
                 assert heard.contains("content-type: text/event-stream")
                 assert heard.contains("x-room: 7")
+                assert heard.contains("content-encoding: identity")
+                assert heard.contains("event: bl-open\n")
                 assert heard.contains("event: word\n")
                 assert heard.contains("data: line one\ndata: line two\n")
                 assert heard.ends_with("told 1 of 1, ann 1")

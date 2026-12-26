@@ -1,4 +1,4 @@
-/// Serves a `bl.Web` application that can answer with `bl.Resp.live`.
+/// Serves a `bl.Web` application that can answer with `bl.Resp.live`, and with `serve_later_on` also with `bl.Resp.later`.
 ///
 ///   provide { std.sys.Host, bl.Log.Stderr } {
 ///       provide { http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 1 }), bl.server.Sender, MyApp } {
@@ -28,7 +28,10 @@ pub layer Sender: bl.Live needs { http.SseHub } {
     fn listeners(topic: str) -> u64 { http.SseHub.subscriber_count(topic) }
 }
 
-priv layer LiveAdapter(limits: Limits, ready: Option<str>): http.Exchange needs { bl.Web, bl.Log, http.SseHub, Leaving } {
+/// How often a server that is otherwise idle looks whether a promise is overdue.
+priv const PATIENCE_TICK_MS: u64 = 1_000
+
+priv layer LiveAdapter(limits: Limits, ready: Option<str>): http.Exchange needs { bl.Web, bl.Log, bl.Later, http.SseHub, Leaving } {
     fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
@@ -39,21 +42,43 @@ priv layer LiveAdapter(limits: Limits, ready: Option<str>): http.Exchange needs 
             .Ok(body) => bl.Web.respond(bl.Req { body, ..head })
             .Err(_) => refuse_body(head)
         }
-        if resp.topic == "" { return http.Outcome.Reply(write_response(resp)) }
+        if resp.topic == "" && resp.later == "" { return http.Outcome.Reply(write_response(resp)) }
         if bodiless { return http.Outcome.Reply(http.Response.empty(resp.status)) }
+        if resp.later != "" {
+            let number = std.num.parse_u64(resp.later) ?? return http.Outcome.Reply(http.Response.empty(500))
+            return http.Outcome.Pull { head: with_headers(http.ResponseHead.new(resp.status), resp), flight: http.FlightId.new(number) }
+        }
         let heard = http.SseHub.subscribe(meta.conn_id, resp.topic)
         for topic in resp.counted { heard = heard && http.SseHub.subscribe(meta.conn_id, topic) }
         if !heard {
             http.SseHub.unsubscribe_all(meta.conn_id)
             return http.Outcome.Reply(http.Response.empty(503).with_added_header("retry-after", "5"))
         }
-        let open = http.ResponseHead.sse()
-        for pair in resp.headers {
-            // A header that is not allowed is left out, as `http` does for other responses.
-            open = open.clone().with_added_header(pair.0, pair.1) ?? open
-        }
-        http.Outcome.Sse { head: open, config: http.SseConfig { heartbeat_ms: limits.heartbeat_ms, max_queue_bytes: limits.waiting, write_timeout_ms: 30_000 } }
+        // Browsers and proxies hold a response back until its body begins, so it begins at once.
+        let _ = http.SseHub.push_to(meta.conn_id, http.SseFrame { event: "bl-open", data: "{}" })
+        // Proxies that compress hold back even more, unless the response says that it is not to be compressed.
+        let resp = resp.with_default_header("content-encoding", "identity")
+        http.Outcome.Sse { head: with_headers(http.ResponseHead.sse(), resp), config: http.SseConfig { heartbeat_ms: limits.heartbeat_ms, max_queue_bytes: limits.waiting, write_timeout_ms: 30_000 } }
     }
+
+    fn pull(_meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        match bl.Later.collect("${flight.raw()}") {
+            .Wait => .Wait
+            .Piece { text, last } => {
+                out.push_str(text)
+                if last { .Done } else { .More }
+            }
+            .Gone => .Abort
+        }
+    }
+}
+
+/// A header that is not allowed is left out, as `http` does for other responses.
+priv fn with_headers(move head: http.ResponseHead, resp: bl.Resp) -> http.ResponseHead {
+    for pair in resp.headers {
+        head = head.clone().with_added_header(pair.0, pair.1) ?? head
+    }
+    head
 }
 
 priv layer ParentTicker(place: Option<Place>): http.Ticker needs { std.sys.Poll } {
@@ -62,10 +87,16 @@ priv layer ParentTicker(place: Option<Place>): http.Ticker needs { std.sys.Poll 
 
 /// Listens until SIGINT or SIGTERM, on an IPv4 address you choose, and holds live responses open.
 pub fn serve_live_on(address: [u8; 4], port: u16, limits: Limits, readiness: Option<Readiness> = .None) needs { bl.Web, bl.Log, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, http.SseHub } fails { std.sys.IoError, http.RouteConflict } {
+    provide { bl.Later.Off } { serve_later_on(address, port, limits, readiness)? }
+}
+
+/// Listens until SIGINT or SIGTERM, on an IPv4 address you choose, and holds live responses open, and those of `bl.Resp.later`.
+/// Provide `bl.Later.Memory` around the app and this.
+pub fn serve_later_on(address: [u8; 4], port: u16, limits: Limits, readiness: Option<Readiness> = .None) needs { bl.Web, bl.Log, bl.Later, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, http.SseHub } fails { std.sys.IoError, http.RouteConflict } {
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { std.sys.SignalWatcher.close(move signals) ?? () }
     let place = process()
-    let (server, handle) = bind(address, port, limits, 1_000, tick_for(readiness, place), place)?
+    let (server, handle) = bind(address, port, limits, 1_000, .Some(tick_for(readiness, place) ?? PATIENCE_TICK_MS), place)?
     defer handle.release()
     bl.Log.line(ready_line(address, handle.port(), place))
     provide { LeavingCell, http.WorkerLane.None, http.PipeLane.None, LiveAdapter(limits, path_of(readiness)) } {

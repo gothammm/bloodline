@@ -10,6 +10,8 @@ pub struct Resp {
     pub topic: str = ""
     /// Set by `Resp.counted_in`: more topics that count this response while it is open.
     pub counted: Vec<str> = []
+    /// Set by `Resp.later`: the body comes when this promise is kept.
+    pub later: str = ""
     /// Name and value pairs. A name may repeat, which `Set-Cookie` relies on.
     pub headers: Vec<(str, str)> = []
 }

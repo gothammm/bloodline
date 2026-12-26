@@ -12,12 +12,11 @@ lead: Known limitations, missing features and performance measurements.
 - **Request timeouts**: nothing interrupts a handler that takes too long.
 - **Concurrent handlers by default**: `serve` runs one handler at a time, so a handler that blocks delays all other requests. Use [worker threads](workers) for those.
 - **Binary uploads**: request bodies have to be valid UTF-8. Responses can contain any data.
-- **WebSockets and streaming**: responses are sent as a whole, except for [server-sent events](live).
+- **WebSockets and streaming**: responses are sent as a whole, except for [server-sent events](live) and [late responses](later).
 - **HTTP/2 and HTTPS**: the server speaks HTTP/1.1. Use a reverse proxy for both.
-- **Configurable limits for `serve`**: its [limits](operations#server-limits) are fixed. `serve_live_on` and `serve_workers_on` accept `bl.server.Limits`.
+- **Configurable limits for `serve`**: its [limits](operations#server-limits) are fixed. `serve_live_on`, `serve_later_on` and `serve_workers_on` accept `bl.server.Limits`.
 - **Wildcard routes**: a parameter always matches a single segment.
 - **CORS**: there is no built-in layer for the `access-control-*` headers. You can [write one](layers#writing-a-layer).
-- **Rate limiting**: `TooManyRequests` is available as a failure, but Bloodline does not count requests. Use the reverse proxy.
 - **Session cleanup**: files of [expired sessions](sessions#expiration) remain on disk until their cookie is used again.
 
 ## Performance
