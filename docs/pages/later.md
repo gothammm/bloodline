@@ -18,7 +18,7 @@ Promise an answer in one request, and keep the promise in another:
 
 ## Serving Late Responses
 
-Late responses require `bl.server.serve_later_on`, which also supports [live updates](live). `bl.Later.Memory` stores the promises:
+Late responses require `bl.server.serve_later_on`, which also supports [live updates](live). `bl.Later.Memory` stores the promises, and the third argument is a [`bl.server.Limits`](operations#configurable-limits):
 
 ```blood later-serve
 ```

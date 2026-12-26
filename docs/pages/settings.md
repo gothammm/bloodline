@@ -3,6 +3,25 @@ lead: Load typed settings from environment variables and `.env` files, and valid
 
 `bl.settings.load` fills a struct from the environment, `.env.local` and `.env`. If any setting is missing or malformed, it reports all of them at once and your application does not start.
 
+## Installation
+
+`bl.settings` is a separate package. It uses `config` from Blood's standard packages, which you also need for the derive:
+
+```text package.blood
+Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
+Dep {
+    name: "bl.settings"
+    source: .Git {
+        url: "https://github.com/gothammm/bloodline.git"
+        tag: "v0.3.0"
+        path: "packages/settings"
+    }
+    caps: [.Env, .Fs, .Stdio]
+}
+```
+
+> If you use `blood pkg add`, add `config` first. Otherwise Blood asks you to approve it as a transitive dependency of `bl.settings`.
+
 ## Quick Start
 
 Derive `config.Config` for a struct, and load it in `main`:
@@ -65,25 +84,6 @@ Keep both files out of version control, and commit a `.env.example` that lists t
 ```
 
 > [`serve_file`](files) never serves files whose name starts with a dot, so a `.env` in a public folder is not exposed.
-
-## Installation
-
-`bl.settings` is a separate package. It uses `config` from Blood's standard packages, which you also need for the derive:
-
-```text package.blood
-Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
-Dep {
-    name: "bl.settings"
-    source: .Git {
-        url: "https://github.com/gothammm/bloodline.git"
-        tag: "v0.3.0"
-        path: "packages/settings"
-    }
-    caps: [.Env, .Fs, .Stdio]
-}
-```
-
-> If you use `blood pkg add`, add `config` first. Otherwise Blood asks you to approve it as a transitive dependency of `bl.settings`.
 
 ## Testing
 

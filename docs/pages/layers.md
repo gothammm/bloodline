@@ -63,7 +63,7 @@ Call a guard with `?` at the top of a handler or a route. If it fails, the code 
 ```blood guarded
 ```
 
-Bloodline includes three guards:
+Bloodline includes four guards:
 
 - `limit_body(req, bytes)?` fails with a `413` if the body is larger. The server enforces its own [limit](operations#server-limits) of 1 MiB before that.
 - `require_session(req)?` returns the session, or fails with a `401`.

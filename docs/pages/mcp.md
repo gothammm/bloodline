@@ -3,6 +3,25 @@ lead: Offer tools, prompts and resources to AI agents with the Model Context Pro
 
 `bl.mcp` answers agents over HTTP. It is based on Blood's `mcp` package, which implements the protocol, and adds what a web application needs around it.
 
+## Installation
+
+`bl.mcp` is a separate package. Your application also needs `mcp`, and `jsonrpc` for its own errors:
+
+```text package.blood
+Dep { name: "mcp", source: .Blood }
+Dep {
+    name: "bl.mcp"
+    source: .Git {
+        url: "https://github.com/gothammm/bloodline.git"
+        rev: "<commit>"
+        path: "packages/mcp"
+    }
+    caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
+}
+```
+
+> `bl.mcp` is not part of a release yet. Until version 0.4, use a commit from the `main` branch.
+
 ## Quick Start
 
 Describe your tools in a catalog, and pass the request to `bl.mcp.respond`:
@@ -35,25 +54,6 @@ bl.Later.keep(id, resp.body)
 ```
 
 The body that you pass to `promise` has to be a JSON-RPC message as well.
-
-## Installation
-
-`bl.mcp` is a separate package. Your application also needs `mcp`, and `jsonrpc` for its own errors:
-
-```text package.blood
-Dep { name: "mcp", source: .Blood }
-Dep {
-    name: "bl.mcp"
-    source: .Git {
-        url: "https://github.com/gothammm/bloodline.git"
-        rev: "<commit>"
-        path: "packages/mcp"
-    }
-    caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
-}
-```
-
-> `bl.mcp` is not part of a release yet. Until version 0.4, use a commit from the `main` branch.
 
 ## Limitations
 

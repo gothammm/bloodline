@@ -27,7 +27,7 @@ To call a handler without the rest of the application, pass its result to `bl.re
 
 `std.sys.Clock.Test` is a clock that only advances when the test tells it to. Use it for code that reads the time, such as `bl.Sessions.File`.
 
-`std.tasks.Tasks.Deterministic` runs tasks in virtual time, in which sleeping returns immediately. This test covers a [supervisor](operations#supervising-background-jobs) with delays between its runs, but does not wait for them:
+`std.tasks.Tasks.Deterministic` runs tasks in virtual time, in which sleeping returns immediately. This test covers a [supervisor](supervise) with delays between its runs, but does not wait for them:
 
 ```blood virtual-time
 ```
@@ -48,3 +48,17 @@ A test that returns early passes. Be careful with `let ... else { return }`, and
 let .Found(hit) = result else { return }     // passes if the result is wrong
 assert result is .Ok(_)                      // fails if the result is wrong
 ```
+
+## Testing Features
+
+Each feature has a replacement for tests, which its own page describes:
+
+| Feature | Provide | See |
+|---|---|---|
+| Database | `sql.sqlite.Memory` | [Databases](database#testing) |
+| Login | `bl.auth.Fake` | [Login](login#testing) |
+| Live updates | `bl.Live.Off` | [Live updates](live#testing) |
+| Late responses | `bl.Later.collect`, or `bl.Later.Off` | [Late responses](later#testing) |
+| Rate limits | `bl.ratelimit.Off` | [Rate limits](ratelimit#testing) |
+| Settings | an in-memory file system and environment | [Settings](settings#testing) |
+| Annotated APIs | the application itself | [JSON APIs](api#testing-the-api) |

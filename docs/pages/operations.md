@@ -1,5 +1,5 @@
 title: Running in production
-lead: Configure listening, limits, logging, health checks and supervision.
+lead: Configure listening, TLS termination, graceful shutdown, server limits, logging, tracing and health checks.
 
 ## Listening
 
@@ -10,13 +10,14 @@ bl.server.serve(8080)?                       // local connections only
 bl.server.serve_on([0, 0, 0, 0], 8080)?      // all interfaces
 ```
 
-There are four ways to serve an application:
+There are five ways to serve an application:
 
 | | Use it for |
 |---|---|
 | `serve`, `serve_on` | handlers that do not block, with the highest throughput |
 | [`serve_workers_on`](workers) | handlers that wait for a database or another service |
 | [`serve_live_on`](live#serving-live-responses) | server-sent events |
+| [`serve_later_on`](later#serving-late-responses) | late responses, and server-sent events |
 | [`processes`](processes) | multiple cores and crash isolation, combined with `serve` or `serve_workers_on` |
 
 ## HTTPS
@@ -33,7 +34,7 @@ tasks.example.com {
 
 ## Graceful Shutdown
 
-On `SIGINT` or `SIGTERM`, the server stops accepting connections and waits up to 5 seconds for the requests in flight. `serve` then returns, and the code after it in `main` can release resources. `serve_live_on` only waits for 1 second, because live responses do not finish by themselves.
+On `SIGINT` or `SIGTERM`, the server stops accepting connections and waits up to 5 seconds for the requests in flight. `serve` then returns, and the code after it in `main` can release resources. `serve_live_on` only waits for 1 second, because live responses do not finish by themselves. With [multiple processes](processes#graceful-shutdown), the supervisor passes the signal on to every process.
 
 A load balancer does not know about the signal, and keeps sending requests until its next health check fails. Use [readiness](operations#readiness) to announce the shutdown first.
 
@@ -49,9 +50,25 @@ A load balancer does not know about the signal, and keeps sending requests until
 | Time to receive a request | 60 seconds | `408`, or the connection is closed |
 | Open connections | 10,000 | new connections are closed |
 
-With `serve_live_on` and `serve_workers_on`, you can configure the body size, the connections and the time without progress through [`bl.server.Limits`](live#serving-live-responses).
-
 > The server rejects these requests before they reach your application. They are not in the access log, and the response does not have Bloodline's JSON structure.
+
+### Configurable Limits
+
+`serve_live_on`, `serve_later_on` and `serve_workers_on` take a `bl.server.Limits`, with which you can configure the body size, the connections and the time without progress. It has these options:
+
+| Option | Default | Description |
+|---|---|---|
+| `body` | 1 MiB | maximum size of a request body, in bytes |
+| `connections` | `1000` | maximum number of open connections, including live responses |
+| `heartbeat_ms` | `20000` | idle time after which a heartbeat is sent, to keep proxies from closing the connection |
+| `progress_ms` | `15000` | maximum time without new data while a request is still incomplete |
+| `waiting` | 4 MiB | maximum size of the events that are queued for one listener, in bytes |
+
+```text
+bl.server.Limits { body: 4_194_304, connections: 5_000 }
+```
+
+With `serve_workers_on`, [load shedding](workers#load-shedding) limits the requests in flight as well.
 
 ### Invalid UTF-8
 
@@ -93,7 +110,7 @@ The check returns a `200` while the server runs. After a `SIGTERM` it returns a 
 - `path` is the path of the check. It defaults to `/readyz`.
 - `delay_ms` is the time to keep serving after a `SIGTERM`. It defaults to `3000`. Set it to more than the interval at which your load balancer checks, multiplied by the number of failures it tolerates.
 
-`SIGINT` (Ctrl-C) and a second signal skip the delay. `serve_on`, `serve_live_on` and `serve_workers_on` accept the same value as their last argument.
+`SIGINT` (Ctrl-C) and a second signal skip the delay. `serve_on`, `serve_live_on`, `serve_later_on` and `serve_workers_on` accept the same value as their last argument.
 
 The server answers the check itself, so it does not reach your application or the access log. With `serve_workers_on`, it is answered even if all threads are busy.
 
@@ -115,37 +132,3 @@ In the draining state, the load balancer stops sending new requests while the cu
 ```
 
 > `Health` is not connected to the server, and a `SIGTERM` does not change its state.
-
-## Supervising Background Jobs
-
-`bl.supervise` runs a function and restarts it when it fails, similar to a supervisor in Erlang/OTP:
-
-```blood supervise
-```
-
-### Restart Strategies
-
-| | After a failure | After a successful run |
-|---|---|---|
-| `Permanent` | restarts | restarts |
-| `Transient` | restarts | stops |
-| `Temporary` | stops | stops |
-
-### Restart Policy
-
-The delay between runs doubles with each consecutive failure, and is reset by a successful run. `bl.RestartPolicy` has these options:
-
-- `max_restarts` is the number of consecutive failures to tolerate. It defaults to `5`.
-- `backoff_ms` is the initial delay. It defaults to `100`.
-- `max_backoff_ms` is the maximum delay, up to one day. It defaults to `30000`.
-- `max_runs` stops the job after this number of runs. It defaults to `0`, which means no limit.
-
-### Outcome
-
-`supervise` blocks until the job is over. It returns one of these variants, each with the number of runs:
-
-- `Finished`: the job ended and its strategy does not restart it.
-- `GaveUp`: the job failed more than `max_restarts` times in a row.
-- `RunLimit`: the job reached `max_runs`.
-
-> `supervise` handles failures, not traps. A trap terminates the process. Run [multiple processes](processes) to recover from one.

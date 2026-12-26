@@ -15,7 +15,7 @@ Implement `bl.server.Worker` to connect the application to the pool. Its `respon
 ```blood workers-layer
 ```
 
-Then pass that layer to `serve_workers_on`, together with `std.tasks.PoolTasks` for the threads:
+Then pass that layer to `serve_workers_on`, together with `std.tasks.PoolTasks` for the threads. The last two arguments are the options of the pool, `bl.server.Workers`, and the [`bl.server.Limits`](operations#configurable-limits) of the server:
 
 ```blood workers-serve
 ```
@@ -34,7 +34,7 @@ Host services that are not shareable, such as `std.sys.Env`, are not available i
 bl.server.Workers { threads: 16 }
 ```
 
-Threads are only useful if each has a connection to work with, so give the connection pool at least the same size. When you also run [multiple processes](processes), both numbers apply per process.
+Threads are only useful if each has a connection to work with, so give the [connection pool](database#connection-limits) at least the same size. When you also run [multiple processes](processes), both numbers apply per process.
 
 ## Inline Paths
 
@@ -65,7 +65,7 @@ bl.server.Workers { threads: 16, max_in_flight: 512, queue_timeout_ms: 2_000 }
 
 Rejected requests do not reach your application, so they do not appear in the access log.
 
-> There is no timeout for a handler that is already running. Limit how long it can wait for the network with a [deadline](database#deadlines).
+> There is no timeout for a handler that is already running. Limit how long it can wait for the network with a [deadline](resilience#deadlines).
 
 ## When to Use Workers
 

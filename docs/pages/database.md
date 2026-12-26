@@ -1,7 +1,14 @@
 title: Databases
-lead: Add deadlines, a circuit breaker, warnings and migrations to any database that implements sql.Db.
+lead: Connect handlers to PostgreSQL or SQLite through the service `sql.Db`, and add what a server needs around the client with `bl.db`.
 
-Blood includes the clients: `sql.pg` for PostgreSQL, with a connection pool, and `sql.sqlite` for SQLite. Both implement the service `sql.Db`, so handlers do not depend on either. `bl.db` adds what a server needs around them. It only relies on `sql.Db` and on the network services of the standard library, and works with other clients too.
+Blood includes the clients: `sql.pg` for PostgreSQL, with a connection pool, and `sql.sqlite` for SQLite. Both implement the service `sql.Db`, so handlers do not depend on either. `bl.db` adds what a server needs around them:
+
+- [Migrations](migrations) for your application and the packages it uses
+- [Deadlines, a circuit breaker and retries](resilience), for a database that is slow or does not respond
+- [Warnings](diagnostics) for slow statements, long transactions and queries in a loop
+- A [shared handle](database#worker-threads) that serves SQLite from worker threads
+
+`bl.db` only relies on `sql.Db` and on the network services of the standard library, and works with other clients too.
 
 ## Installation
 
@@ -33,78 +40,31 @@ For PostgreSQL, provide the database for each request. Queries wait for the netw
 ```blood database-layer
 ```
 
-The pool and the circuit breaker are shared by all requests, so create them once in `main`:
+The order in `provide` matters, because each layer wraps the ones before it:
+
+- `bl.db.DeadlinePoll` and `bl.db.DeadlineNet` set the [deadline](resilience#deadlines) of the request. They come before the client.
+- `sql.pg.Pooled(pool)` is the client. It runs the queries on a connection of the pool.
+- `bl.db.Guard` is the [circuit breaker](resilience#circuit-breaker), and [repeats reads](resilience#retries) whose connection was lost.
+- `bl.db.Watch` logs [warnings](diagnostics) about the statements of the request. It comes after `Guard`.
+
+The pool and the circuit breaker are shared by all requests, so create them once in `main`, and apply the [migrations](migrations) before you serve:
 
 ```blood database-serve
 ```
 
-## Deadlines
+## PostgreSQL
 
-A pool limits how long a request waits for a connection, but a client waits for the result of a query without a limit. If the network fails silently, or a query is unexpectedly slow, the request and its thread are blocked until it ends.
+`sql.pg.Pool` holds the connections of one process. A request waits for a free connection for up to `acquire_timeout_ms` in `sql.pg.PoolConfig`, which is 5 seconds by default.
 
-`DeadlinePoll` and `DeadlineNet` limit every network wait of a request. Always provide both, before the client. When the deadline passes, the query fails with `sql.Error.Timeout`, and the pool closes the connection instead of reusing it.
+### Connection Limits
 
-- The deadline applies to the request as a whole, not to each query.
-- Waiting for a free connection is not a network wait. It has its own limit, `acquire_timeout_ms` in `sql.pg.PoolConfig`, which is 5 seconds by default.
-- Sending is not limited. This only matters for statements that are larger than the send buffer of the socket.
-- PostgreSQL continues to run a query whose client has gone. Set `statement_timeout` in the database to stop it there as well.
-- SQLite does not use the network. Use its `busy_ms` option to limit the wait for a lock.
+Each process has its own pool. Divide the connections your PostgreSQL server allows by the number of [processes](processes) on all machines, and leave a few for migrations and administration. For the default of `max_connections = 100`, 12 processes can have a `max_size` of 8 each.
 
-## Circuit Breaker
+With [worker threads](workers#pool-size), give the pool at least as many connections as the process has threads.
 
-`Guard` stops calling a database that does not respond. After 5 failed calls in a row the breaker opens, and calls fail immediately with `sql.Error.Connection`, so requests do not all wait for the deadline. Once per second, one call is let through. The first that succeeds closes the breaker.
+### Idle Connections
 
-Only `Connection` and `Timeout` count as failures. An error such as a violated constraint is an answer from the database.
-
-```text
-bl.db.Breaker.Live(bl.db.BreakerOptions { failures: 10, pause_ms: 500 })
-```
-
-`bl.db.Breaker.is_open()` returns the current state, for metrics or a status page. Do not use it to fail the [readiness check](operations#readiness): all instances share the database, and would be taken out of service together.
-
-## Retries
-
-When a database restarts, the pool still holds connections that no longer work. `Guard` hides this where it is safe: a read, or the start of a transaction, is attempted up to 3 times if its connection was lost.
-
-- Writes are never repeated, since the database may have applied them before the connection was lost.
-- Statements inside a transaction are not repeated. Use `sql.tx_retry` for a transaction that can run again as a whole.
-- A read is a statement outside a transaction that starts with `SELECT`. A query that starts with `WITH` is not repeated, because it can contain a write. If a `SELECT` calls a function with side effects, run it with `sql.exec`.
-
-## Warnings
-
-`Watch` logs database use that is harmless in development and becomes a problem under load. Provide it for each request, after `Guard`. Its first argument names the request in the log.
-
-| Warning | Default limit | Usual cause |
-|---|---|---|
-| `slow statement` | `statement_ms: 200` | a missing index, or no free connection in the pool |
-| `long transaction` | `transaction_ms: 1_000` | a call to another service inside a transaction, which holds a connection and its locks |
-| `too many statements in one request` | `statements: 30` | a query in a loop (N+1). Use a join, `= ANY($1)` or `sql.Batch` instead |
-| `transaction was not ended` | none | `sql.Db.begin` without a `commit` or `rollback`. Use `sql.tx`, which always ends it |
-
-```text
-2026-12-26T09:32:19.501875Z WARN  bl.db: slow statement request="GET /notes" elapsed_ms=302 sql="SELECT id, body FROM notes ORDER BY id LIMIT 50"
-```
-
-- Warnings contain the text of the statement, but never its parameters. Pass values as parameters, not as part of the text.
-- The time of a statement includes waiting for a connection and any retries by `Guard`.
-- A batch counts as one statement.
-- Warnings are written to the standard log service `std.Log`, which discards everything by default. Blood's `log` package has layers that write to standard error, to a file or to OpenTelemetry. The example above uses `log.Stderr`.
-
-## Migrations
-
-`bl.db.migrate` applies the migrations of your application and of the packages it uses:
-
-```blood database-migrations
-```
-
-Each owner has its own version numbers and its own table, such as `notes_migrations`. The owner can contain lowercase letters and underscores.
-
-- All pending migrations run in one transaction. If one fails, none of them are applied.
-- Several processes can call `migrate` at the same time. One of them runs the migrations while the others wait.
-- Migrations that were applied must not change. If the text of one differs, `migrate` fails with `sql.Error.MigrationMismatch`.
-- Statements that cannot run in a transaction, such as `CREATE INDEX CONCURRENTLY`, are not supported.
-
-To switch from `sql.migrate`, use the owner `schema`. It uses the same table, `schema_migrations`.
+Set `idle_ttl_ns` below the idle timeout of any firewall or proxy between the application and the database. Those drop connections without notice, so the next query would wait for its [deadline](resilience#deadlines).
 
 ## SQLite
 
@@ -149,12 +109,6 @@ provide { sql.sqlite.Open("app.db", sql.sqlite.OpenOptions {}), bl.Log.Stderr, A
 - On an M4 Pro, four processes that only write reached 13,000 small transactions per second. With eight, single writes waited for up to 0.8 seconds.
 - A process that is killed does not damage the file or affect committed transactions. After a power failure, the last transactions can be missing, but the file remains consistent.
 - Do not place the file on a network file system.
-
-## Connection Limits
-
-Each process has its own pool. Divide the connections your PostgreSQL server allows by the number of processes on all machines, and leave a few for migrations and administration. For the default of `max_connections = 100`, 12 processes can have a `max_size` of 8 each.
-
-Set `idle_ttl_ns` below the idle timeout of any firewall or proxy between the application and the database. Those drop connections without notice, so the next query would wait for its deadline.
 
 ## Testing
 

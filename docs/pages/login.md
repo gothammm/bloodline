@@ -44,7 +44,7 @@ Create the configuration, the provider client and the tables in `main`:
 
 - `bl.auth.config` validates the configuration. A missing secret or an invalid URL stops the application at startup.
 - `bl.auth.Providers.Live(4)` limits the calls to providers that run at the same time. Keep the number below `threads`, so that a provider that stops responding cannot occupy all of them. Logins over the limit receive a `503` immediately.
-- `bl.auth.migrations()` creates the tables `bl_auth_users`, `bl_auth_identities`, `bl_auth_sessions` and `bl_auth_attempts`.
+- [`bl.auth.migrations()`](migrations#owners) creates the tables `bl_auth_users`, `bl_auth_identities`, `bl_auth_sessions` and `bl_auth_attempts`.
 
 The complete application is in `examples/login`. To run it, put the credentials of at least one provider into `.env` and start it with `blood run login.main`.
 
@@ -157,7 +157,7 @@ A session ends when it has not been used for 30 days. Change this with `config.s
 - `bl.auth.devices(user.id)?` lists the browsers in which a user is logged in, and `bl.auth.this_device(req)` returns the id of the current one.
 - `bl.auth.log_out(user.id, device_id)?` ends one session, and `bl.auth.log_out_everywhere(user.id)?` ends all.
 
-A request with a session cookie runs one query. If the database is unavailable, such a request fails with a `503` instead of appearing logged out.
+A request with a session cookie runs one query. If the database is unavailable, such a request fails with a `503` instead of appearing logged out. Add a [deadline and the circuit breaker](resilience), as the `Worker` layer in the Quick Start does, so that this answer does not take long.
 
 ## Custom Login Page
 

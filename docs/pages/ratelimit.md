@@ -3,6 +3,24 @@ lead: Limit how often a visitor can call a route, and reject the rest with a `42
 
 `bl.ratelimit` counts requests per visitor and rule. It uses token buckets from Blood's `ratelimit` package: a visitor can send a burst of requests, and a steady number per minute after that.
 
+## Installation
+
+`bl.ratelimit` is a separate package:
+
+```text package.blood
+Dep {
+    name: "bl.ratelimit"
+    source: .Git {
+        url: "https://github.com/gothammm/bloodline.git"
+        rev: "<commit>"
+        path: "packages/ratelimit"
+    }
+    caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
+}
+```
+
+> `bl.ratelimit` is not part of a release yet. Until version 0.4, use a commit from the `main` branch.
+
 ## Quick Start
 
 Declare a rule, and require it at the top of a handler:
@@ -32,24 +50,6 @@ To set that header yourself, call `bl.ratelimit.Counter.take(rule, visitor)`. It
 - Without the header, all requests count as the same visitor.
 
 > Only use a header that your proxy sets on every request. Otherwise visitors can avoid the limit by sending a different address each time.
-
-## Installation
-
-`bl.ratelimit` is a separate package:
-
-```text package.blood
-Dep {
-    name: "bl.ratelimit"
-    source: .Git {
-        url: "https://github.com/gothammm/bloodline.git"
-        rev: "<commit>"
-        path: "packages/ratelimit"
-    }
-    caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
-}
-```
-
-> `bl.ratelimit` is not part of a release yet. Until version 0.4, use a commit from the `main` branch.
 
 ## Testing
 
