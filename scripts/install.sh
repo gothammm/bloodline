@@ -21,7 +21,8 @@ mkdir "$tmp/hello"
 awk '/^```text hello\/package.blood$/ { on = 1; next } /^```$/ { on = 0 } on' docs/pages/start.md |
     sed "s|https://github.com/gothammm/bloodline.git|file://$tmp/repo|" > "$tmp/hello/package.blood"
 cp examples/guide/hello.blood "$tmp/hello/hello.blood"
-(cd "$tmp/hello" && blood pkg lock && blood test hello && blood check && blood build hello.main -o hello)
+# The store is in the temporary folder too. Otherwise every run leaves one behind in the user's cache.
+(cd "$tmp/hello" && blood pkg lock && blood test hello --db "$tmp/store-hello" && blood check --db "$tmp/store-hello" && blood build hello.main --db "$tmp/store-hello" -o hello)
 echo "ok: Getting started works"
 
 # All packages together.
@@ -77,6 +78,6 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
 END
 cd "$tmp/app"
 blood pkg lock
-blood check
-blood build app.main -o app
+blood check --db "$tmp/store-app"
+blood build app.main --db "$tmp/store-app" -o app
 echo "ok: the packages install into an empty app"
