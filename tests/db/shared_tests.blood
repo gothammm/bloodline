@@ -134,3 +134,39 @@ test "bl.db.a failure in the body ends the sharing and is passed on" {
         assert (number("SELECT count(*) AS n FROM notes") ?? -1) == 0
     }
 }
+
+priv fn everything_else() -> i64 needs { sql.Db } fails { sql.Error } {
+    sql.Db.exec_script("CREATE TABLE notes (n INTEGER PRIMARY KEY); INSERT INTO notes (n) VALUES (1)")?
+    let wrote = sql.Db.run_batch(.Auto, [
+        sql.BatchOp { kind: .Exec, sql: "INSERT INTO notes (n) VALUES (2)", params: [] }
+        sql.BatchOp { kind: .Query, sql: "SELECT n FROM notes", params: [] }
+    ])?
+    let read = sql.Db.run_batch(.Auto, [sql.BatchOp { kind: .Query, sql: "SELECT n FROM notes", params: [] }])?
+    if wrote.len() != 2 || read.len() != 1 { fail .Internal }
+    // What is written after a savepoint goes when the transaction returns to it.
+    let id = sql.Db.begin(.Immediate)?
+    sql.Db.run_savepoint(id, .Save, 1)?
+    let _ = sql.Db.run(.In(id), .Exec, "INSERT INTO notes (n) VALUES (3)", [], 0)?
+    sql.Db.run_savepoint(id, .Rollback, 1)?
+    sql.Db.run_savepoint(id, .Release, 1)?
+    sql.Db.commit(id)?
+    number("SELECT count(*) AS n FROM notes")?
+}
+
+test "bl.db.a shared database takes scripts, batches and savepoints" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, sql.sqlite.Memory } {
+        let (count, sqlite, broken) = bl.db.share(bl.db.ShareOptions { readers: 1 }) { shared =>
+            provide { bl.db.FromShared(shared) } {
+                let count = everything_else() ?? -1
+                let broken = (try sql.Db.exec_script("CREATE TABLE notes (n INTEGER)")) is .Err(_)
+                    && (try sql.Db.run_batch(.Auto, [sql.BatchOp { kind: .Exec, sql: "INSERT INTO nowhere VALUES (1)", params: [] }])) is .Err(_)
+                    && (try sql.Db.commit(999)) is .Err(_)
+                    && (try sql.Db.run_savepoint(999, .Save, 1)) is .Err(_)
+                (count, sql.Db.dialect() is .Sqlite, broken)
+            }
+        }
+        assert count == 2
+        assert sqlite
+        assert broken
+    }
+}
