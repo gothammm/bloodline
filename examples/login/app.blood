@@ -13,9 +13,9 @@ pub layer App(config: bl.auth.Config): bl.Web needs { bl.auth.Auth, sql.Db, bl.L
 
 priv fn handle(config: bl.auth.Config, req: bl.Req) -> bl.Resp needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
     match req.path {
-        // A page: people who are not logged in are sent to the login page, and back afterwards.
+        // A page: redirects to the login page if nobody is logged in, and back after the login.
         "/" => if bl.auth.user(req) is .Some(user) { account(config, req, user)? } else { bl.auth.to_login(config, req) }
-        // An API: a 401 without a login.
+        // An API: returns a 401 if nobody is logged in.
         "/me" => bl.Resp.json(200, bl.auth.require_user(req)?)
         _ => fail .NotFound
     }

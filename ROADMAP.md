@@ -85,7 +85,7 @@ All packages live in this repository and are released together under one version
 With Blood's own command, and nothing else to install first:
 
 ```sh
-blood pkg add github:gothammm/bloodline@v0.4.0 --path packages/auth --name bl.auth --caps ...
+blood pkg add github:anything-that-has-blood/bloodline@v0.4.0 --path packages/auth --name bl.auth --caps ...
 ```
 
 Blood fetches that package and the ones it needs, and nothing more. Tried on 2026-12-26 with version 0.2.0: `bl` alone is one package, and `bl.server` adds Blood's HTTP packages but no database code.
@@ -277,7 +277,7 @@ bl.jobs.push_with(Mail.Reminder { user }, bl.jobs.PushOptions { delay_ms: 3 * 86
 ```
 
 - **Saved with your data** (done). A job added in a transaction exists only if that transaction commits.
-- **At least once** (done). A worker borrows a job for five minutes. If it dies, another worker picks the job up when the loan ends. So a job can run twice, and the docs say so plainly. Unique keys avoid duplicates in the queue. Still open: renewing the loan while a long handler runs.
+- **At least once** (done). A worker leases a job for five minutes. If it crashes, another worker picks the job up when the lease expires. So a job can run twice, and the docs say so plainly. Unique keys avoid duplicates in the queue. Still open: renewing the loan while a long handler runs.
 - **Typed** (done). The jobs of a queue are one enum, and the handler is a `match` over it. The compiler finds a job that nobody handles.
 - **Retries** with backoff and jitter, then a list of failed jobs to inspect and run again (done).
 - **Priorities, delays and cron** (done). Only one process starts each cron run. **Limits per queue** (to do).
@@ -342,7 +342,7 @@ These run from stage 1 on, and grow with it:
 - **Hostile input**: random and broken HTTP, JSON and routes, run every night.
 - **Chaos**: a script that kills processes, restarts the database and cuts the network under load, then checks that nothing was lost.
 - **Long runs** (`tests/soak`): 24 hours at a steady load, watching memory, files and connections, while the database freezes or restarts every hour.
-- **Simulated time** for retries, timeouts, cron and loans, so that hours are tested in milliseconds.
+- **Simulated time** for retries, timeouts, cron and leases, so that hours are tested in milliseconds.
 - **One suite for all adapters**, which a new database or bus has to pass.
 - **Honest benchmarks** against Hono, Elysia, axum and Rails: same machine, same work, including a database, with scripts that anyone can run.
 

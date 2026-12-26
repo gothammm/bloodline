@@ -17,7 +17,7 @@ const events = new EventSource("/events")
 events.addEventListener("message", (e) => console.log(e.data))
 ```
 
-Every live response starts with an event named `bl-open`. Browsers and proxies can hold a response back until its body begins, so the server sends something immediately. `EventSource` ignores the event unless you listen for it.
+Every live response starts with an event named `bl-open`. Browsers and proxies can buffer a response until its body begins, so the server sends something immediately. `EventSource` ignores the event unless you listen for it.
 
 The second argument of `send` is the event name that `addEventListener` refers to. `send` returns the number of listeners it reached.
 
@@ -30,9 +30,9 @@ Live responses require `bl.server.serve_live_on`. `http.SseHub.Memory` keeps tra
 
 The third argument is a [`bl.server.Limits`](operations#configurable-limits). For live responses, its `connections`, `heartbeat_ms` and `waiting` matter most: every live response occupies a connection, receives a heartbeat after 20 seconds without an event, and can have up to 4 MiB of events queued.
 
-## Limiting Connections per Visitor
+## Limiting Connections per Client
 
-Each live response occupies one of the `connections`. To prevent a single visitor from using all of them, count their responses under a topic of their own with `counted_in`, and check `bl.Live.listeners` first:
+Each live response occupies one of the `connections`. To prevent a single client from using all of them, count its responses under a separate topic with `counted_in`, and check `bl.Live.listeners` first:
 
 ```blood live-limit
 ```

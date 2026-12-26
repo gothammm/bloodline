@@ -76,7 +76,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }))
     if (!hits.length) {
       const item = document.createElement("li"), p = document.createElement("p")
-      p.textContent = `Nothing matches “${typed}”.`
+      p.textContent = `No results for “${typed}”.`
       item.append(p)
       list.append(item)
     }

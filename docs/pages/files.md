@@ -1,7 +1,7 @@
 title: Static files
 lead: Serve a directory with content types, ETags, conditional requests and byte ranges.
 
-`bl.serve_file` serves a file from a directory. It sets the content type and an `ETag`, and answers conditional and range requests.
+`bl.serve_file` serves a file from a directory. It sets the content type and an `ETag`, and supports conditional and range requests.
 
 ```blood files
 ```
@@ -23,12 +23,12 @@ Every response has an `ETag`, which is a hash of the content. If the request con
 `GET` requests can ask for a part of the file with `bytes=0-99`, `bytes=100-` or `bytes=-100`, and receive a `206`:
 
 - If `If-Range` does not match the current `ETag`, the response contains the whole file.
-- A range that starts past the end of the file is a `416`.
-- Malformed ranges and requests for multiple ranges are ignored, and answered with a `200`.
+- A range that starts past the end of the file returns a `416`.
+- Malformed ranges and requests for multiple ranges are ignored, and the response is a `200` with the whole file.
 
 ## Security
 
-Paths that could expose more than the directory are a `404`:
+Paths that could expose files outside the directory, or hidden files in it, return a `404`:
 
 - Paths that contain `..` or a backslash, or start with a slash
 - Files and directories whose name starts with a dot, such as `.env`

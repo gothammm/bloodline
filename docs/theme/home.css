@@ -193,6 +193,7 @@ footer p:first-child { color: var(--quiet); }
   .start a { flex: 0 1 auto; padding: 14px 20px; font-size: 17px; }
 }
 @media (max-width: 380px) {
+  .bar { gap: 12px; font-size: 13px; }
   .path { zoom: 0.8; margin-left: 1.6px; }
   .hooks .r, .ends, .speed { font-size: 12px; }
   .show > .speed { grid-template-columns: minmax(0, 1fr) auto auto; }

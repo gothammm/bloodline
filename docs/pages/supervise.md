@@ -12,7 +12,7 @@ Pass the job, the restart strategy, the policy and the function to run. A run th
 
 ## Restart Strategies
 
-The restart strategy decides after which runs the job starts again:
+The restart strategy determines whether the job restarts after a run:
 
 | | After a failure | After a successful run |
 |---|---|---|
@@ -31,9 +31,9 @@ The delay between runs doubles with each consecutive failure, and is reset by a 
 
 ## Outcome
 
-`supervise` blocks until the job is over. It returns one of these variants, each with the number of runs:
+`supervise` blocks until the job ends. It returns one of these variants, each with the number of runs:
 
-- `Finished`: the job ended and its strategy does not restart it.
+- `Finished`: the job ended, and its strategy does not restart it.
 - `GaveUp`: the job failed more than `max_restarts` times in a row.
 - `RunLimit`: the job reached `max_runs`.
 

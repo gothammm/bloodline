@@ -3,7 +3,7 @@ lead: Migrate an application to a newer version of Bloodline.
 
 ## From 0.3 to 0.4
 
-Version 0.4 adds [login](login), [database support](database) with [migrations](migrations), [deadlines and a circuit breaker](resilience) and [query diagnostics](diagnostics), [background jobs](jobs), [late responses](later), [rate limits](ratelimit) and [tools for agents](mcp). Most applications only need to change their manifest.
+Version 0.4 adds [authentication](login), [database support](database) with [migrations](migrations), [deadlines and a circuit breaker](resilience) and [query diagnostics](diagnostics), [background jobs](jobs), [deferred responses](later), [rate limiting](ratelimit) and an [MCP server](mcp). Most applications only need to change their manifest.
 
 ### Update the Manifest
 
@@ -11,7 +11,7 @@ Change `tag` to `"v0.4.0"` for all Bloodline packages, and run `blood pkg lock`.
 
 ### Changes in Behavior
 
-- **Live updates**: every live response now starts with an event named `bl-open`, and has the header `content-encoding: identity` unless you set another one. Remove your own first event if you sent one to get past a proxy. A client that treats every event alike has to ignore this one.
+- **Live updates**: every live response now starts with an event named `bl-open`, and has the header `content-encoding: identity` unless you set another one. Remove your own first event if you sent one to get past a proxy. A client that handles all events in the same way has to ignore this one.
 - **Worker threads**: `bl.server.Workers` has the new field `inline` and is no longer `Copy`. If you pass the same value to more than one call, write `workers.clone()`.
 
 ## From 0.2 to 0.3
@@ -28,7 +28,7 @@ The packages moved to a new directory, and `bl.server` needs one more capability
 
 - Change `tag` to `"v0.3.0"` for both packages.
 - Change `path: "core"` to `path: "packages/core"`, and `path: "server"` to `path: "packages/server"`.
-- Add `.Env` to the `caps` of `bl.server`. A server process reads from its environment whether it is one of [several](processes).
+- Add `.Env` to the `caps` of `bl.server`. A server process reads from its environment whether it is one of [multiple processes](processes).
 - If your workspace has a package that depends on your application, add `.Env` to the `caps` of that dependency as well.
 
 Then run `blood pkg lock`.
@@ -107,7 +107,7 @@ Version 0.2 is a rewrite with a new API. Handlers return a `Resp` and can `fail`
 - A trailing slash is significant. Version 0.1 documented this, but ignored the slash.
 - `req.param` and `req.query` return an `Option`, instead of an empty string for a missing value.
 - Path and query parameters are percent-decoded.
-- A numeric parameter that is not a number is a `422`. It was read as `0` before.
+- A numeric parameter that is not a number returns a `422`. It was parsed as `0` before.
 
 ### Changes in Sessions
 
@@ -117,8 +117,8 @@ Version 0.2 is a rewrite with a new API. Handlers return a `Resp` and can `fail`
 
 ### Changes in Static Files
 
-- Unsafe paths are a `404` instead of a `400`.
-- A malformed `Range` header is ignored, and a range that starts past the end of the file is a `416`. Both were a `400` before.
+- Unsafe paths return a `404` instead of a `400`.
+- A malformed `Range` header is ignored, and a range that starts past the end of the file returns a `416`. Both returned a `400` before.
 
 ### Changes in Supervision
 

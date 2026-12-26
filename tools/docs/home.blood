@@ -11,7 +11,7 @@ priv const ACTS: [(str, str, str); 5] = [
     ("bl.access_log(", "", "logs the final status")
     ("bl.secure_headers(", "", "adds security headers")
     ("bl.sessions(", "loads the session", "")
-    ("bl.recover(", "turns a failure into JSON", "")
+    ("bl.recover(", "converts a failure to JSON", "")
 ]
 
 /// The layers of a sample, from the first `bl.` call to the brace that closes it.
@@ -141,8 +141,8 @@ priv fn hooks(code: str) -> str fails { Problem } {
 priv fn lanes() -> str {
     let out = ""
     for i in 0..4 {
-        let track = if i == 2 { "<i class=\"wire a\"></i><i class=\"wire whole\"></i><i class=\"trap\"></i><i class=\"wire b\"></i><small class=\"ta\">a trap</small><small class=\"tb\">starts again</small>" } else { "<i class=\"wire\"></i>" }
-        out.push("<div class=\"lane${if i == 2 { " crash" } else { "" }}\"><b>process $i</b><div class=\"track\">$track</div><span>answering</span></div>")
+        let track = if i == 2 { "<i class=\"wire a\"></i><i class=\"wire whole\"></i><i class=\"trap\"></i><i class=\"wire b\"></i><small class=\"ta\">trap</small><small class=\"tb\">restarted</small>" } else { "<i class=\"wire\"></i>" }
+        out.push("<div class=\"lane${if i == 2 { " crash" } else { "" }}\"><b>process $i</b><div class=\"track\">$track</div><span>serving</span></div>")
     }
     out
 }

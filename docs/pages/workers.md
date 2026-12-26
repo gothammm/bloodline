@@ -1,7 +1,7 @@
 title: Worker threads
 lead: Run handlers on a thread pool, so that blocking I/O does not stall the event loop.
 
-By default, `bl.server.serve` runs every handler on the event loop, one at a time. This is the fastest option for handlers that only compute, but a handler that waits for a database holds up every other request in the process. `bl.server.serve_workers_on` keeps the event loop for network I/O and runs each handler on a pool of worker threads, `4` by default.
+By default, `bl.server.serve` runs every handler on the event loop, one at a time. This is the fastest option for handlers that only compute, but a handler that waits for a database blocks every other request in the process. `bl.server.serve_workers_on` keeps the event loop for network I/O and runs each handler on a pool of worker threads, `4` by default.
 
 ## Quick Start
 
@@ -44,13 +44,13 @@ Handlers that never block do not need a thread. List their paths in `inline` to 
 bl.server.Workers { threads: 8, inline: ["/healthz", "/version"] }
 ```
 
-An inline request avoids the cost of changing threads, and is not affected by [load shedding](workers#load-shedding). It is answered even when every thread is blocked and the queue is full. It still goes through your `Worker` layer, so your application does not need to distinguish between the two. `sql.pg.Pooled` only checks out a connection for a query, so providing it does not block.
+An inline request avoids the overhead of switching threads, and is not affected by [load shedding](workers#load-shedding). It is served even when every thread is blocked and the queue is full. It still goes through your `Worker` layer, so your application does not need to distinguish between the two. `sql.pg.Pooled` only checks out a connection for a query, so providing it does not block.
 
 - Only `GET` and `HEAD` requests run inline. Other methods for the same path run on a worker thread.
 - Paths must be exact. A path with a parameter, such as `/tasks/{id}`, is rejected at startup, because it could also match a request that your router resolves to a different route.
 - A percent-encoded spelling of the path, such as `/health%7A`, runs on a worker thread.
 
-> An inline handler that blocks holds up every other request in the process. Do not query a database or call another service in one.
+> An inline handler that blocks also blocks every other request in the process. Do not query a database or call another service in one.
 
 ## Load Shedding
 
@@ -69,7 +69,7 @@ Rejected requests do not reach your application, so they do not appear in the ac
 
 ## When to Use Workers
 
-Handing a request to another thread has a cost. The numbers below are from an M4 Pro with 64 connections and an optimized build, for a handler that returns a short string:
+Dispatching a request to another thread adds overhead. The numbers below are from an M4 Pro with 64 connections and an optimized build, for a handler that returns a short string:
 
 | | Requests per second | p99 |
 |---|---|---|
@@ -81,7 +81,7 @@ Use workers when handlers wait for something: a networked database, an HTTP API 
 
 ## Limitations
 
-- [Live](live) and [late](later) responses are not supported and return a `501`. Use `serve_live_on` or `serve_later_on`.
+- [Live](live) and [deferred](later) responses are not supported and return a `501`. Use `serve_live_on` or `serve_later_on`.
 - Paths with a `.` or `..` segment, and paths where a segment ends in a dot or a space, return a `404` without reaching your application.
 - A trap in a worker still terminates the process. Combine workers with [multiple processes](processes) to recover from it.
 - On Linux, signals are only blocked in threads that start after `serve_workers_on` opens its signal handler. If you start threads of your own before that call, a `SIGTERM` can terminate the process without draining.

@@ -18,7 +18,7 @@ The return value is encoded as JSON.
 
 ## Implementing the Service
 
-The implementation is a layer that only deals with typed values:
+The implementation is a layer that works with typed values only:
 
 ```blood api-live
 ```

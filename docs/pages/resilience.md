@@ -15,7 +15,7 @@ Provide the deadline before the client and `Guard` after it, for each request:
 ```blood database-serve
 ```
 
-A handler sees the result as an `sql.Error`. Map `Connection` and `Timeout` to a `503`, as the handler in [Databases](database#quick-start) does, so that clients know that trying again can help.
+A handler sees the result as an `sql.Error`. Map `Connection` and `Timeout` to a `503`, as the handler in [Databases](database#quick-start) does, so that clients know that they can retry.
 
 ## Deadlines
 
@@ -32,21 +32,21 @@ When the deadline passes, the query fails with `sql.Error.Timeout`, and the pool
 - The deadline applies to the request as a whole, not to each query.
 - Waiting for a free connection is not a network wait. It has its own limit, `acquire_timeout_ms` in `sql.pg.PoolConfig`, which is 5 seconds by default.
 - Sending is not limited. This only matters for statements that are larger than the send buffer of the socket.
-- PostgreSQL continues to run a query whose client has gone. Set `statement_timeout` in the database to stop it there as well.
+- PostgreSQL continues to run a query after its client disconnects. Set `statement_timeout` in the database to stop it there as well.
 - SQLite does not use the network. Use its `busy_ms` option to limit the wait for a lock.
 
 > A deadline only ends waits for the network. Nothing interrupts a handler that takes too long for another reason, see [Limitations](limits#missing-features).
 
 ## Circuit Breaker
 
-`Guard` stops calling a database that does not respond. After 5 failed calls in a row the breaker opens, and calls fail immediately with `sql.Error.Connection`, so requests do not all wait for the deadline. Once per second, one call is let through. The first that succeeds closes the breaker.
+`Guard` stops calling a database that does not respond. After 5 consecutive failures, the breaker opens, and calls fail immediately with `sql.Error.Connection`, so that requests do not wait for the deadline. Once per second, the breaker allows one trial call. The first one that succeeds closes the breaker.
 
-Only `Connection` and `Timeout` count as failures. An error such as a violated constraint is an answer from the database.
+Only `Connection` and `Timeout` count as failures. Other errors, such as a constraint violation, show that the database is responding.
 
 `bl.db.BreakerOptions` has two fields:
 
-- `failures` is the number of calls in a row that have to fail before the breaker opens. It defaults to `5`.
-- `pause_ms` is the interval at which one call is let through while the breaker is open. It defaults to `1_000`.
+- `failures` is the number of consecutive failures after which the breaker opens. It defaults to `5`.
+- `pause_ms` is the interval between trial calls while the breaker is open. It defaults to `1_000`.
 
 ```text
 bl.db.Breaker.Live(bl.db.BreakerOptions { failures: 10, pause_ms: 500 })
@@ -58,10 +58,10 @@ bl.db.Breaker.Live(bl.db.BreakerOptions { failures: 10, pause_ms: 500 })
 
 ## Retries
 
-When a database restarts, the pool still holds connections that no longer work. `Guard` hides this where it is safe: a read, or the start of a transaction, is attempted up to 3 times if its connection was lost.
+When a database restarts, the pool still holds connections that no longer work. `Guard` retries where it is safe: a read, or the start of a transaction, is attempted up to 3 times if its connection was lost.
 
-- Writes are never repeated, since the database may have applied them before the connection was lost.
-- Statements inside a transaction are not repeated. Use `sql.tx_retry` for a transaction that can run again as a whole.
-- A read is a statement outside a transaction that starts with `SELECT`. A query that starts with `WITH` is not repeated, because it can contain a write. If a `SELECT` calls a function with side effects, run it with `sql.exec`.
+- Writes are never retried, because the database may have applied them before the connection was lost.
+- Statements inside a transaction are not retried. Use `sql.tx_retry` for a transaction that is safe to retry as a whole.
+- A read is a statement outside a transaction that starts with `SELECT`. A query that starts with `WITH` is not retried, because it can contain a write. If a `SELECT` calls a function with side effects, run it with `sql.exec`.
 
 The time of the retries is part of the statement time that [`Watch`](diagnostics) measures.

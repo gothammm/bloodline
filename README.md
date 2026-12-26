@@ -1,9 +1,9 @@
 # Bloodline
 
-[![Checks](https://github.com/gothammm/bloodline/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/gothammm/bloodline/actions/workflows/check.yml)
-[![Tests](https://img.shields.io/endpoint?url=https://gothammm.github.io/bloodline/tests.json)](https://github.com/gothammm/bloodline/actions/workflows/check.yml)
-[![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/gothammm/bloodline/badges/coverage.json)](https://github.com/gothammm/bloodwork)
-[![Docs](https://github.com/gothammm/bloodline/actions/workflows/docs.yml/badge.svg?branch=main)](https://gothammm.github.io/bloodline/)
+[![Checks](https://github.com/anything-that-has-blood/bloodline/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/anything-that-has-blood/bloodline/actions/workflows/check.yml)
+[![Tests](https://img.shields.io/endpoint?url=https://anything-that-has-blood.github.io/bloodline/tests.json)](https://github.com/anything-that-has-blood/bloodline/actions/workflows/check.yml)
+[![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/anything-that-has-blood/bloodline/badges/coverage.json)](https://github.com/gothammm/bloodwork)
+[![Docs](https://github.com/anything-that-has-blood/bloodline/actions/workflows/docs.yml/badge.svg?branch=main)](https://anything-that-has-blood.github.io/bloodline/)
 [![Blood 0.0.23](https://img.shields.io/badge/Blood-0.0.23-b81937)](https://github.com/anomalyco/blood)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -40,19 +40,19 @@ test "greets by name" {
 }
 ```
 
-This is [examples/guide/hello.blood](examples/guide/hello.blood), which the test run compiles and tests. To write your own app, follow [Getting started](https://gothammm.github.io/bloodline/start).
+This is [examples/guide/hello.blood](examples/guide/hello.blood), which the test run compiles and tests. To write your own app, follow [Getting started](https://anything-that-has-blood.github.io/bloodline/start).
 
-Read the documentation at **https://gothammm.github.io/bloodline/**.
+Read the documentation at **https://anything-that-has-blood.github.io/bloodline/**.
 
 ## Examples
 
 | Example | What it shows | Explained in |
 |---|---|---|
-| [Hello](examples/guide/hello.blood) | the smallest app, with its test | [Getting started](https://gothammm.github.io/bloodline/start) |
-| [JSON API](examples/api/api.blood) | annotated endpoints, typed errors, a TypeScript client | [JSON APIs](https://gothammm.github.io/bloodline/api) |
-| [Tasks](examples/tasks) | SQLite, sessions, CSRF protection and tests for the whole app | [Example: Tasks](https://gothammm.github.io/bloodline/tasks) |
-| [Login](examples/login) | Google and GitHub login, several logins per account, devices | [Login](https://gothammm.github.io/bloodline/login) |
-| [Docs server](docs/serve.blood) | static files and a custom 404 page | [Static files](https://gothammm.github.io/bloodline/files) |
+| [Hello](examples/guide/hello.blood) | the smallest app, with its test | [Getting started](https://anything-that-has-blood.github.io/bloodline/start) |
+| [JSON API](examples/api/api.blood) | annotated endpoints, typed errors, a TypeScript client | [JSON APIs](https://anything-that-has-blood.github.io/bloodline/api) |
+| [Tasks](examples/tasks) | SQLite, sessions, CSRF protection and tests for the whole app | [Example: Tasks](https://anything-that-has-blood.github.io/bloodline/tasks) |
+| [Login](examples/login) | Google and GitHub login, several logins per account, devices | [Authentication](https://anything-that-has-blood.github.io/bloodline/login) |
+| [Docs server](docs/serve.blood) | static files and a custom 404 page | [Static files](https://anything-that-has-blood.github.io/bloodline/files) |
 
 Smaller samples for [routing](examples/guide/routing.blood), [handlers](examples/guide/handlers.blood), [layers and guards](examples/guide/layers.blood), [sessions](examples/guide/sessions.blood) and [logging, health checks and supervision](examples/guide/operations.blood) are in [examples/guide](examples/guide).
 

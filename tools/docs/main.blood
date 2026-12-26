@@ -4,7 +4,7 @@
 /// repository. Pass a prefix, such as `/bloodline`, if the site is not at the root of its host.
 namespace docsite
 
-priv const REPO: str = "https://github.com/gothammm/bloodline"
+priv const REPO: str = "https://github.com/anything-that-has-blood/bloodline"
 priv const SITE: str = "docs/site"
 
 priv struct Group { name: str, pages: Vec<str> }
@@ -12,11 +12,11 @@ priv struct Group { name: str, pages: Vec<str> }
 /// The navigation, which is also the order of the pages.
 priv fn groups() -> Vec<Group> {
     [
-        Group { name: "Learn", pages: ["overview", "start", "api", "routing", "handlers", "layers"] }
-        Group { name: "Build", pages: ["sessions", "login", "files", "live", "later", "jobs", "supervise", "ratelimit", "mcp", "typescript", "testing"] }
-        Group { name: "Data", pages: ["database", "migrations", "resilience", "diagnostics"] }
-        Group { name: "Run", pages: ["settings", "processes", "workers", "operations", "limits", "upgrading"] }
-        Group { name: "Example", pages: ["tasks"] }
+        Group { name: "Fundamentals", pages: ["overview", "start", "api", "routing", "handlers", "layers"] }
+        Group { name: "Guides", pages: ["sessions", "login", "files", "live", "later", "jobs", "supervise", "ratelimit", "mcp", "typescript", "testing"] }
+        Group { name: "Database", pages: ["database", "migrations", "resilience", "diagnostics"] }
+        Group { name: "Deployment", pages: ["settings", "processes", "workers", "operations", "limits", "upgrading"] }
+        Group { name: "Examples", pages: ["tasks"] }
     ]
 }
 
@@ -193,7 +193,7 @@ priv fn build(prefix: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.
     std.sys.Fs.make_dir_all(SITE)?
     let anchors: Map<str, Vec<str>> = Map.new()
     let search: Vec<str> = []
-    let missing = Source { slug: "404", title: "Page not found", lead: "There is nothing at this address.", text: "Go to the [home page](/) or [Getting started](/start)." }
+    let missing = Source { slug: "404", title: "Page not found", lead: "This page does not exist or has moved.", text: "Go to the [home page](/) or [Getting started](/start)." }
     for i in 0..sources.len() + 1 {
         let source = if i < sources.len() { sources[i] } else { missing }
         let body = render(mut book, source.text) catch { Problem { why } => fail Problem { why: "${source.slug}.md: $why" }, e => fail e }

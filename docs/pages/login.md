@@ -1,4 +1,4 @@
-title: Login
+title: Authentication
 lead: Log users in with Google, GitHub or any other OpenID Connect provider, and keep accounts and sessions in your own database.
 
 `bl.auth` implements the OAuth 2.0 authorization code flow with PKCE, creates an account at the first login and manages sessions. It works with every client that implements `sql.Db`. Your application provides the client credentials, and calls `bl.auth.require_user(req)?` where a handler needs a user.
@@ -13,7 +13,7 @@ lead: Log users in with Google, GitHub or any other OpenID Connect provider, and
 Dep {
     name: "bl.auth"
     source: .Git {
-        url: "https://github.com/gothammm/bloodline.git"
+        url: "https://github.com/anything-that-has-blood/bloodline.git"
         tag: "v0.4.0"
         path: "packages/auth"
     }
@@ -25,7 +25,7 @@ The HTTP client it uses requires the same `grants` as `bl.server`, see [Getting 
 
 ## Quick Start
 
-`bl.auth.routes` answers every route under `/auth/` and loads the session for all other requests. It replaces the [`sessions`](layers#sessions) layer:
+`bl.auth.routes` handles every route under `/auth/` and loads the session for all other requests. It replaces the [`sessions`](layers#sessions) layer:
 
 ```blood login-app
 ```
@@ -134,10 +134,10 @@ To add a second provider, a logged-in user submits a form to `/auth/connect/<pro
 
 By default, everyone who can log in with a provider can create an account. To change that, provide a different implementation of `bl.auth.SignUp`:
 
-- `bl.auth.SignUp.Anyone` accepts every person.
+- `bl.auth.SignUp.Anyone` allows everyone to sign up. This is the default.
 - `bl.auth.SignUp.Nobody` only admits existing accounts.
 
-Or implement your own. `allow` decides about a person without an account, and `created` is called once for each new account:
+Or implement your own. `allow` decides whether a person without an account can sign up, and `created` is called once for each new account:
 
 ```text
 pub layer Staff: bl.auth.SignUp {
@@ -155,7 +155,7 @@ A session ends when it has not been used for 30 days. Change this with `config.s
 - `bl.auth.devices(user.id)?` lists the browsers in which a user is logged in, and `bl.auth.this_device(req)` returns the id of the current one.
 - `bl.auth.log_out(user.id, device_id)?` ends one session, and `bl.auth.log_out_everywhere(user.id)?` ends all.
 
-A request with a session cookie runs one query. If the database is unavailable, such a request fails with a `503` instead of appearing logged out. Add a [deadline and the circuit breaker](resilience), as the `Worker` layer in the Quick Start does, so that this answer does not take long.
+A request with a session cookie runs one query. If the database is unavailable, such a request fails with a `503` instead of appearing logged out. Add a [deadline and the circuit breaker](resilience), as the `Worker` layer in the Quick Start does, so that the request fails fast.
 
 ## Custom Login Page
 
@@ -200,7 +200,7 @@ On an M4 Pro, this served 50,800 requests per second from a signed-in user, comp
 
 > `bl.auth.Fake` accepts any user that a request names. Never use it outside of tests.
 
-To test the login itself without a network, implement `bl.auth.Providers` as a layer that returns the answers of a provider. The tests of this package in `tests/auth` do this.
+To test the login itself without a network, implement `bl.auth.Providers` as a layer that returns predefined provider responses. The tests of this package in `tests/auth` do this.
 
 ## Security
 
@@ -209,5 +209,5 @@ To test the login itself without a network, implement `bl.auth.Providers` as a l
 - The issuer, audience and expiration of an ID token are checked. Its signature is not, because the token is received directly from the provider over TLS, as permitted by [OpenID Connect Core 3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
 - Each login starts a new session. The database only contains hashes of session ids.
 - Access tokens of the provider are discarded after the login.
-- All addresses are built from the configured URL. The `Host` header is not used.
+- All URLs are built from the configured URL. The `Host` header is not used.
 - Failed logins are written to `bl.Log` with a reason, but without codes, tokens or secrets.

@@ -3,7 +3,7 @@ namespace login
 // docs: login-settings
 @derive(config.Config)
 struct Settings {
-    /// The address people see. The providers send the browser back to it.
+    /// The public URL of the application. Providers redirect the browser back to it.
     @config.Config(key: "URL")
     url: str = "http://localhost:8080",
     @config.Config(key: "GOOGLE_CLIENT_ID")
@@ -29,7 +29,7 @@ priv fn providers(settings: Settings) -> Vec<bl.auth.Provider> {
 }
 
 // docs: login-postgres
-/// What one request needs, with a connection from the pool.
+/// Provides the services of one request, with a connection from the pool.
 pub layer OnPostgres(pool: sql.pg.Pool, config: bl.auth.Config): bl.server.Worker needs {
     bl.auth.Providers, bl.db.Breaker,
     std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio

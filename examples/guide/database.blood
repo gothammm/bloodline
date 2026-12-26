@@ -18,7 +18,7 @@ priv fn list(req: bl.Req) -> bl.Resp needs { sql.Db } fails { bl.Fail } {
     }
 }
 
-/// A 503 tells the client that trying again can help.
+/// A 503 tells the client that it can retry.
 priv fn unavailable(e: sql.Error) -> bl.Fail {
     if e is .Connection | .Timeout | .Busy { .ServiceUnavailable } else { .Internal }
 }

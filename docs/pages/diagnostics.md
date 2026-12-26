@@ -1,7 +1,7 @@
 title: Query diagnostics
-lead: Log slow statements, long transactions, queries in a loop and transactions that were not ended, for each request.
+lead: Log slow statements, long transactions, N+1 queries and transactions that were not ended, for each request.
 
-`bl.db.Watch` logs database use that is harmless in development and becomes a problem under load. It wraps the `sql.Db` of a request and writes a warning when the request exceeds a limit. It is part of `bl.db`, see [Installation](database#installation).
+`bl.db.Watch` detects database access patterns that are harmless in development but cause problems under load. It wraps the `sql.Db` of a request and writes a warning when the request exceeds a limit. It is part of `bl.db`, see [Installation](database#installation).
 
 ## Quick Start
 

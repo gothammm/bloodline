@@ -19,7 +19,7 @@ export BLOOD_PKG_ALLOW_LOCAL=1 # the repository above has a file:// address
 # What the page "Getting started" says, word for word except for that address.
 mkdir "$tmp/hello"
 awk '/^```text hello\/package.blood$/ { on = 1; next } /^```$/ { on = 0 } on' docs/pages/start.md |
-    sed "s|https://github.com/gothammm/bloodline.git|file://$tmp/repo|" > "$tmp/hello/package.blood"
+    sed "s|https://github.com/anything-that-has-blood/bloodline.git|file://$tmp/repo|" > "$tmp/hello/package.blood"
 cp examples/guide/hello.blood "$tmp/hello/hello.blood"
 # The store is in the temporary folder too. Otherwise every run leaves one behind in the user's cache.
 (cd "$tmp/hello" && blood pkg lock && blood test hello --db "$tmp/store-hello" && blood check --db "$tmp/store-hello" && blood build hello.main --db "$tmp/store-hello" -o hello)

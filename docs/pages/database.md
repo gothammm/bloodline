@@ -1,10 +1,10 @@
 title: Databases
-lead: Connect handlers to PostgreSQL or SQLite through the service `sql.Db`, and add what a server needs around the client with `bl.db`.
+lead: Connect handlers to PostgreSQL or SQLite through the service `sql.Db`, and add migrations, deadlines, a circuit breaker and query diagnostics with `bl.db`.
 
-Blood includes the clients: `sql.pg` for PostgreSQL, with a connection pool, and `sql.sqlite` for SQLite. Both implement the service `sql.Db`, so handlers do not depend on either. `bl.db` adds what a server needs around them:
+Blood includes the clients: `sql.pg` for PostgreSQL, with a connection pool, and `sql.sqlite` for SQLite. Both implement the service `sql.Db`, so handlers do not depend on a specific database. `bl.db` adds the features that a server needs in production:
 
 - [Migrations](migrations) for your application and the packages it uses
-- [Deadlines, a circuit breaker and retries](resilience), for a database that is slow or does not respond
+- [Deadlines, a circuit breaker and retries](resilience), for a database that is slow or unavailable
 - [Warnings](diagnostics) for slow statements, long transactions and queries in a loop
 - A [shared handle](database#worker-threads) that serves SQLite from worker threads
 
@@ -18,7 +18,7 @@ Blood includes the clients: `sql.pg` for PostgreSQL, with a connection pool, and
 Dep {
     name: "bl.db"
     source: .Git {
-        url: "https://github.com/gothammm/bloodline.git"
+        url: "https://github.com/anything-that-has-blood/bloodline.git"
         tag: "v0.4.0"
         path: "packages/db"
     }
@@ -42,7 +42,7 @@ The order in `provide` matters, because each layer wraps the ones before it:
 
 - `bl.db.DeadlinePoll` and `bl.db.DeadlineNet` set the [deadline](resilience#deadlines) of the request. They come before the client.
 - `sql.pg.Pooled(pool)` is the client. It runs the queries on a connection of the pool.
-- `bl.db.Guard` is the [circuit breaker](resilience#circuit-breaker), and [repeats reads](resilience#retries) whose connection was lost.
+- `bl.db.Guard` is the [circuit breaker](resilience#circuit-breaker), and [retries reads](resilience#retries) whose connection was lost.
 - `bl.db.Watch` logs [warnings](diagnostics) about the statements of the request. It comes after `Guard`.
 
 The pool and the circuit breaker are shared by all requests, so create them once in `main`, and apply the [migrations](migrations) before you serve:
@@ -62,7 +62,7 @@ With [worker threads](workers#pool-size), give the pool at least as many connect
 
 ### Idle Connections
 
-Set `idle_ttl_ns` below the idle timeout of any firewall or proxy between the application and the database. Those drop connections without notice, so the next query would wait for its [deadline](resilience#deadlines).
+Set `idle_ttl_ns` below the idle timeout of any firewall or proxy between the application and the database. Firewalls and proxies drop idle connections silently, so the next query would wait for its [deadline](resilience#deadlines).
 
 ## SQLite
 
@@ -104,7 +104,7 @@ provide { sql.sqlite.Open("app.db", sql.sqlite.OpenOptions {}), bl.Log.Stderr, A
 ```
 
 - One process writes at a time, and the others wait for up to `busy_ms`, 5 seconds by default. Reads continue during a write. Keep write transactions short, because the wait blocks the event loop of the process.
-- On an M4 Pro, four processes that only write reached 13,000 small transactions per second. With eight, single writes waited for up to 0.8 seconds.
+- On an M4 Pro, four write-only processes reached 13,000 small transactions per second. With eight, individual writes waited for up to 0.8 seconds.
 - A process that is killed does not damage the file or affect committed transactions. After a power failure, the last transactions can be missing, but the file remains consistent.
 - Do not place the file on a network file system.
 
@@ -115,7 +115,7 @@ Provide an SQLite database in memory. Each test has its own:
 ```blood database-test
 ```
 
-Statements that only one database understands need a test with that database. Run such a test in a transaction, and roll it back at the end:
+Test statements that are specific to one database against that database. Run the test in a transaction, and roll it back at the end:
 
 ```text
 let trial = sql.Db.begin(.Deferred)?

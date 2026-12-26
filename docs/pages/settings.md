@@ -12,7 +12,7 @@ Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
 Dep {
     name: "bl.settings"
     source: .Git {
-        url: "https://github.com/gothammm/bloodline.git"
+        url: "https://github.com/anything-that-has-blood/bloodline.git"
         tag: "v0.4.0"
         path: "packages/settings"
     }
@@ -56,7 +56,7 @@ let settings = bl.settings.load<Settings>("conf")?
 
 ## Validation
 
-`load` checks every field before it fails, so you can fix all problems in one go. The report goes to standard error:
+`load` checks every field before it fails, so you can fix all problems at once. The report goes to standard error:
 
 ```text
 configuration error (3 issues):

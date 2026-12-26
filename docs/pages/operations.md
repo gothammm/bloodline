@@ -17,7 +17,7 @@ There are five ways to serve an application:
 | `serve`, `serve_on` | handlers that do not block, with the highest throughput |
 | [`serve_workers_on`](workers) | handlers that wait for a database or another service |
 | [`serve_live_on`](live#serving-live-responses) | server-sent events |
-| [`serve_later_on`](later#serving-late-responses) | late responses, and server-sent events |
+| [`serve_later_on`](later#serving-deferred-responses) | deferred responses, and server-sent events |
 | [`processes`](processes) | multiple cores and crash isolation, combined with `serve` or `serve_workers_on` |
 
 ## HTTPS
@@ -36,7 +36,7 @@ tasks.example.com {
 
 On `SIGINT` or `SIGTERM`, the server stops accepting connections and waits up to 5 seconds for the requests in flight. `serve` then returns, and the code after it in `main` can release resources. `serve_live_on` only waits for 1 second, because live responses do not finish by themselves. With [multiple processes](processes#graceful-shutdown), the supervisor passes the signal on to every process.
 
-A load balancer does not know about the signal, and keeps sending requests until its next health check fails. Use [readiness](operations#readiness) to announce the shutdown first.
+A load balancer is not aware of the signal, and keeps sending requests until its next health check fails. Use [readiness](operations#readiness) to announce the shutdown first.
 
 ## Server Limits
 
@@ -72,7 +72,7 @@ With `serve_workers_on`, [load shedding](workers#load-shedding) limits the reque
 
 ### Invalid UTF-8
 
-Request bodies have to be valid UTF-8. Any other body is a `400`, which has the usual JSON structure but does not reach your application. It is logged with `trace=untraced`. In headers, invalid bytes are replaced with `U+FFFD`.
+Request bodies have to be valid UTF-8. Any other body returns a `400`, which has the usual JSON structure but does not reach your application. It is logged with `trace=untraced`. In headers, invalid bytes are replaced with `U+FFFD`.
 
 ## Logging
 
@@ -100,7 +100,7 @@ span trace=4f2a id=1.2 parent=1 name=load user
 
 ### Readiness
 
-Pass `bl.server.Readiness` to have the server answer a readiness check, and delay the shutdown until your load balancer has noticed it:
+Pass `bl.server.Readiness` to have the server respond to a readiness check, and delay the shutdown until your load balancer has detected it:
 
 ```blood readiness
 ```
@@ -112,7 +112,7 @@ The check returns a `200` while the server runs. After a `SIGTERM` it returns a 
 
 `SIGINT` (Ctrl-C) and a second signal skip the delay. `serve_on`, `serve_live_on`, `serve_later_on` and `serve_workers_on` accept the same value as their last argument.
 
-The server answers the check itself, so it does not reach your application or the access log. With `serve_workers_on`, it is answered even if all threads are busy.
+The server handles the check itself, so it does not reach your application or the access log. With `serve_workers_on`, it is served even if all threads are busy.
 
 > A process of [`bl.server.processes`](processes) is killed 10 seconds after the signal. If the delay and the 5 seconds for requests in flight add up to more, pass a longer time in milliseconds as the fourth argument of `processes`.
 

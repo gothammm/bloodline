@@ -18,16 +18,16 @@ The router has a function for the common methods: `get`, `query`, `post`, `put`,
 
 ## The QUERY Method
 
-[`QUERY`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods/QUERY) is a read whose parameters are in the body. Use it for searches that are too long or too sensitive for a URL. Like `GET`, it must not change anything:
+[`QUERY`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods/QUERY) is a safe request, like `GET`, that carries its parameters in the body. Use it for searches that are too long or too sensitive for a URL. A `QUERY` handler must not change any state:
 
 ```blood query-method
 ```
 
 - `require_content_type` fails with a `400` if the request has no `Content-Type`, and with a `415` if the type is not in the list. The specification requires the first for every `QUERY`.
-- `require_csrf` lets `QUERY` through, as HTML forms cannot send it. For a script on another origin, the browser first asks your server for permission with a CORS preflight request.
-- `QUERY` requests to a path that only has a `GET` route are a `405`.
+- `require_csrf` does not check `QUERY` requests, because HTML forms cannot send them. For a script on another origin, the browser sends a CORS preflight request first.
+- `QUERY` requests to a path that only has a `GET` route return a `405`.
 
-> Proxies, firewalls and clients may not support `QUERY` yet. Test the whole path to your server before you depend on it, or offer the same search with `POST`.
+> Proxies, firewalls and clients may not support `QUERY` yet. Test every hop between the client and your server before you depend on it, or offer the same search with `POST`.
 
 ## Resolving a Request
 
@@ -38,8 +38,8 @@ The router has a function for the common methods: `get`, `query`, `post`, `put`,
 
 If nothing matches, `resolve` fails, and [`recover`](layers#recommended-stack) converts the failure to a response:
 
-- An unknown path is a `404`.
-- A known path with an unsupported method is a `405`. The `Allow` header lists the supported methods, such as `GET, DELETE, HEAD`.
+- An unknown path returns a `404`.
+- A known path with an unsupported method returns a `405`. The `Allow` header lists the supported methods, such as `GET, DELETE, HEAD`.
 
 ## Path Parameters
 

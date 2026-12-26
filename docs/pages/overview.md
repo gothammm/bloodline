@@ -4,7 +4,7 @@ lead: A web framework for the Blood language, with typed failures, composable la
 ```blood hello
 ```
 
-This is a complete application. It answers `http://127.0.0.1:8080/?name=Ada` with `Hello, Ada!`. Follow [Getting started](start) to run it yourself.
+This is a complete application. It responds to `http://127.0.0.1:8080/?name=Ada` with `Hello, Ada!`. Follow [Getting started](start) to run it yourself.
 
 ## Request Lifecycle
 
@@ -16,7 +16,7 @@ A request passes through your layers from the outside in, reaches the handler, a
 <li><b>trace</b><span>assigns a trace id</span><span>returns it in a header</span></li>
 <li><b>access_log</b><span></span><span>logs the final status</span></li>
 <li><b>secure_headers</b><span></span><span>adds security headers</span></li>
-<li><b>sessions</b><span>loads the session of the cookie</span><span></span></li>
+<li><b>sessions</b><span>loads the session from the cookie</span><span></span></li>
 <li><b>recover</b><span></span><span>converts a failure to a response</span></li>
 </ol>
 <p class="flow-turn"><b>your handler</b> returns a <code>Resp</code>, or fails</p>

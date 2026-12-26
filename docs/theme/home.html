@@ -10,57 +10,57 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<nav class="bar" aria-label="Site"><a href="/overview">Documentation</a><a href="https://github.com/gothammm/bloodline/tree/main/examples">Examples</a><a href="https://github.com/gothammm/bloodline">GitHub</a></nav>
+<nav class="bar" aria-label="Site"><a href="/overview">Documentation</a><a href="https://github.com/anything-that-has-blood/bloodline/tree/main/examples">Examples</a><a href="https://github.com/anything-that-has-blood/bloodline">GitHub</a></nav>
 <main id="main">
 <header class="hero">
 <div class="intro">
 <h1><svg viewBox="0 0 552 86" role="img" aria-label="Bloodline"><g transform="translate(7 7)"><path d="M0 0H30Q44 0 44 14V24Q44 36 32 36H0M32 36Q44 36 44 48V58Q44 72 30 72H0V0"/><path d="M70 0V72H106"/><path d="M146 0H162Q176 0 176 14V58Q176 72 162 72H146Q132 72 132 58V14Q132 0 146 0Z"/><path d="M216 0H232Q246 0 246 14V58Q246 72 232 72H216Q202 72 202 58V14Q202 0 216 0Z"/><path d="M272 0H300Q316 0 316 16V56Q316 72 300 72H272Z"/><path d="M342 0V72H378"/><path d="M404 0V72"/><path d="M430 72V0L474 72V0"/><path d="M538 0H500V72H538M500 36H532"/></g></svg></h1>
-<p class="what">a web framework for Blood. a handler returns a response or a <mark>TYPED FAILURE</mark>. <mark>LAYERS</mark> wrap it, and the nesting in your code is the order they run in. tests call the app <mark>WITHOUT A SERVER</mark>.</p>
-<p><em>pre-alpha.</em> Blood's cryptography is unaudited. do not use it in production.</p>
-<fieldset class="get"><legend class="hide">Set it up with</legend>
+<p class="what">Bloodline is a small web framework for the Blood language. Write handlers with <mark>TYPED FAILURES</mark>, compose them with <mark>LAYERS</mark>, and test your app <mark>WITHOUT A SERVER</mark>.</p>
+<p><em>Bloodline is pre-alpha,</em> and Blood's cryptography has not been audited. Do not use it in production.</p>
+<fieldset class="get"><legend class="hide">Get started with</legend>
 <input type="radio" name="with" id="agent" checked><label for="agent">AGENT</label>
 <input type="radio" name="with" id="terminal"><label for="terminal">TERMINAL</label>
-<p class="agent">Read <em>github.com/gothammm/bloodline</em> and build a web app with it.</p>
-<p class="terminal">git clone https://github.com/gothammm/bloodline &amp;&amp; cd bloodline &amp;&amp; blood pkg fetch &amp;&amp; blood run hello.main</p>
+<p class="agent">Read <em>github.com/anything-that-has-blood/bloodline</em> and build a web app with it.</p>
+<p class="terminal">git clone https://github.com/anything-that-has-blood/bloodline &amp;&amp; cd bloodline &amp;&amp; blood pkg fetch &amp;&amp; blood run hello.main</p>
 </fieldset>
-<p class="links"><a href="/start">Getting started</a> <a href="https://github.com/gothammm/bloodline">GitHub</a></p>
+<p class="links"><a href="/start">Get started</a> <a href="https://github.com/anything-that-has-blood/bloodline">GitHub</a></p>
 </div>
-<div class="path">{{lines}}<ol aria-label="A request goes in through the layers, and the response comes back out">{{stack}}</ol></div>
+<div class="path">{{lines}}<ol aria-label="A request passes through the layers to the handler, and the response returns through the same layers">{{stack}}</ol></div>
 </header>
 
-<section><div class="say"><h2>FAILURES HAVE TYPES</h2>
-<p>a handler ends in a response or a failure. each failure is one status and one JSON body, and the signature says that it can happen.</p><p><a href="/handlers#failing">all 16 failures</a></p></div>
+<section><div class="say"><h2>TYPED FAILURES</h2>
+<p>Errors are part of a handler's signature. Each one maps to a status code and a JSON body, so you don't write error responses by hand.</p><p><a href="/handlers#failing">See all failures</a></p></div>
 <div class="show answers" tabindex="0">{{failing}}</div></section>
 
-<section><div class="say"><h2>TESTS WITHOUT A SERVER</h2>
-<p>the app is a function from request to response, so a test calls it. no port, no sockets, no waiting.</p><p><a href="/testing">testing</a></p></div>
+<section><div class="say"><h2>TEST WITHOUT A SERVER</h2>
+<p>Your app is a function from request to response. Call it in a test and check the result. No ports, no sockets.</p><p><a href="/testing">Testing</a></p></div>
 <div class="show"><div class="routes r"><div><span>browser</span><i class="wire ok"><s class="one"><small>network</small></s><s class="two"><small>bl.server</small></s><u class="slow"></u></i><b>App</b></div><div><b>test</b><i class="wire"><u class="quick"></u></i><b>App</b></div></div>
 <pre tabindex="0"><code>{{test}}</code></pre></div></section>
 
-<section><div class="say"><h2>ONE DEFINITION</h2>
-<p>annotate a service. the routes, the decoding and a TypeScript client with TanStack Query hooks come from it.</p><p><a href="/api">JSON APIs</a></p></div>
+<section><div class="say"><h2>DEFINE YOUR API ONCE</h2>
+<p>Annotate a service, and Bloodline derives the routes, the request decoding and TanStack Query hooks for your frontend.</p><p><a href="/api">JSON APIs</a></p></div>
 <div class="show"><pre tabindex="0"><code>{{api}}</code></pre><div class="hooks">{{hooks}}</div></div></section>
 
-<section><div class="say"><h2>FAST</h2>
-<p>answer on the network thread, or hand slow handlers to workers so that they do not hold up other requests.</p><p><a href="/workers#when-to-use-workers">worker threads</a></p></div>
-<div class="show"><p class="big"><b>145,000</b> <span>requests a second from one process.<br>99% of them answered within 0.7 ms.</span></p>{{bars}}
-<p><small>a handler that returns a short string. Apple M4 Pro, 64 connections, optimized build.</small></p></div></section>
+<section><div class="say"><h2>FAST BY DEFAULT</h2>
+<p>Handlers run directly on the event loop. When a handler needs to block, run it on worker threads instead.</p><p><a href="/workers#when-to-use-workers">Worker threads</a></p></div>
+<div class="show"><p class="big"><b>145,000</b> <span>requests per second in a single process,<br>with a p99 latency of 0.7 ms.</span></p>{{bars}}
+<p><small>Measured with a handler that returns a short string, on an Apple M4 Pro with 64 connections and an optimized build.</small></p></div></section>
 
-<section><div class="say"><h2>ONE CRASH IS ONE CRASH</h2>
-<p>run a process for each core on one port. if a request brings one down, the others go on, and it is started again.</p><p><a href="/processes">multiple processes</a></p></div>
+<section><div class="say"><h2>CRASH ISOLATION</h2>
+<p>Run one process per core on the same port. When one crashes, the others keep serving requests while it restarts.</p><p><a href="/processes">Multiple processes</a></p></div>
 <div class="show"><div class="lanes r">{{lanes}}<p class="log"><span>process 2 ended after 48210 ms: a trap. It starts again in 0 ms.</span></p></div></div></section>
 
-<section><div class="say"><h2>ONLY YOUR DATABASE</h2>
-<p>accounts, sessions and jobs live in the PostgreSQL or SQLite you already have. no Redis.</p><p><a href="/jobs">background jobs</a></p></div>
+<section><div class="say"><h2>NO REDIS REQUIRED</h2>
+<p>Accounts, sessions and background jobs live in your PostgreSQL or SQLite database. Push a job inside a transaction, and it only runs if the transaction commits.</p><p><a href="/jobs">Background jobs</a></p></div>
 <div class="show"><pre class="long" tabindex="0"><code>{{jobs}}</code></pre>
-<div class="r ends"><code>it commits</code><i class="wire ok"></i><b>the user and both jobs</b></div><div class="r ends"><code>it fails</code><i class="wire"></i><b>nothing is saved</b></div></div></section>
+<div class="r ends"><code>commit</code><i class="wire ok"></i><b>user and jobs saved</b></div><div class="r ends"><code>rollback</code><i class="wire"></i><b>nothing saved</b></div></div></section>
 
-<section><div class="say"><h2>ADD WHAT YOU USE</h2>
-<p>start with two packages. an app without login does not download or compile login code.</p></div>
-<ul class="show packs"><li class="r full"><b>bl</b><span>requests, routing, layers, guards, sessions, files, supervision</span></li><li class="r full"><b>bl.server</b><span>HTTP, worker threads, multiple processes</span></li><li class="r"><b>bl.settings</b><span>typed settings from the environment and .env</span></li><li class="r"><b>bl.db</b><span>migrations, deadlines and a circuit breaker</span></li><li class="r"><b>bl.auth</b><span>login with Google, GitHub and OpenID Connect</span></li><li class="r"><b>bl.jobs</b><span>background jobs with retries</span></li><li class="r"><b>bl.ratelimit</b><span>limits for each visitor and route</span></li><li class="r"><b>bl.mcp</b><span>tools for AI agents, with the Model Context Protocol</span></li></ul></section>
+<section><div class="say"><h2>USE ONLY WHAT YOU NEED</h2>
+<p>Start with <b>bl</b> and <b>bl.server</b>. Add login, background jobs or rate limiting when you need them.</p></div>
+<ul class="show packs"><li class="r full"><b>bl</b><span>Requests, routing, layers, guards, sessions, static files and supervision</span></li><li class="r full"><b>bl.server</b><span>HTTP server, worker threads and multiple processes</span></li><li class="r"><b>bl.settings</b><span>Typed settings from environment variables and .env files</span></li><li class="r"><b>bl.db</b><span>Migrations, deadlines, a circuit breaker and query diagnostics</span></li><li class="r"><b>bl.auth</b><span>Authentication with Google, GitHub and OpenID Connect</span></li><li class="r"><b>bl.jobs</b><span>Background jobs with retries and cron schedules</span></li><li class="r"><b>bl.ratelimit</b><span>Rate limiting per client and route</span></li><li class="r"><b>bl.mcp</b><span>MCP server that exposes tools to AI agents</span></li></ul></section>
 
-<div class="start r"><a href="/start">Write your first handler</a><p>two files, then <b>blood pkg lock</b> and <b>blood run</b>.<br><span>needs Blood 0.0.23, on macOS or Linux.</span></p></div>
+<div class="start r"><a href="/start">Create your first app</a><p>Create two files, then run <b>blood pkg lock</b> and <b>blood run</b>.<br><span>Requires Blood 0.0.23 on macOS or Linux.</span></p></div>
 </main>
-<footer><p>MIT license. tested on Linux x86-64 and macOS with Apple silicon.</p><p class="links"><a href="/limits">Limitations</a> <a href="https://github.com/gothammm/bloodline/blob/main/ROADMAP.md">Roadmap</a> <a href="https://blood-lang.org">Blood</a></p></footer>
+<footer><p>MIT license. Tested on Linux x86-64 and on macOS with Apple silicon.</p><p class="links"><a href="/limits">Limitations</a> <a href="https://github.com/anything-that-has-blood/bloodline/blob/main/ROADMAP.md">Roadmap</a> <a href="https://blood-lang.org">Blood</a></p></footer>
 </body>
 </html>

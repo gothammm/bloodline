@@ -10,7 +10,7 @@ Derive `std.Json` for your types. `req.json` decodes the body, and `Resp.json` e
 ```blood json
 ```
 
-A body that cannot be decoded to the type is a `400`. The `Content-Type` of the request is not checked. Use the [guard](layers#guards) `require_content_type` for that.
+A body that cannot be decoded to the type returns a `400`. The `Content-Type` of the request is not checked. Use the [guard](layers#guards) `require_content_type` for that.
 
 ## Reading the Request
 
@@ -30,7 +30,7 @@ If a query parameter or header occurs more than once, you get the first value.
 Each constructor sets the matching `Content-Type`:
 
 - `Resp.text(200, body)` sends `text/plain; charset=utf-8`.
-- `Resp.html(200, body)` sends `text/html; charset=utf-8`. The body is markup: pass every value that does not come from your own code through `bl.escape_html` first, or a visitor can put a script into the page.
+- `Resp.html(200, body)` sends `text/html; charset=utf-8`. The body is not escaped. Pass untrusted values through `bl.escape_html` first, to prevent cross-site scripting (XSS).
 - `Resp.json(200, value)` sends `application/json`.
 - `Resp.empty(204)` sends no body and no content type.
 

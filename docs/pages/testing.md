@@ -51,14 +51,14 @@ assert result is .Ok(_)                      // fails if the result is wrong
 
 ## Testing Features
 
-Each feature has a replacement for tests, which its own page describes:
+Each feature has a test implementation, which is described on its page:
 
 | Feature | Provide | See |
 |---|---|---|
 | Database | `sql.sqlite.Memory` | [Databases](database#testing) |
-| Login | `bl.auth.Fake` | [Login](login#testing) |
+| Authentication | `bl.auth.Fake` | [Authentication](login#testing) |
 | Live updates | `bl.Live.Off` | [Live updates](live#testing) |
-| Late responses | `bl.Later.collect`, or `bl.Later.Off` | [Late responses](later#testing) |
-| Rate limits | `bl.ratelimit.Off` | [Rate limits](ratelimit#testing) |
+| Deferred responses | `bl.Later.collect`, or `bl.Later.Off` | [Deferred responses](later#testing) |
+| Rate limiting | `bl.ratelimit.Off` | [Rate limiting](ratelimit#testing) |
 | Settings | an in-memory file system and environment | [Settings](settings#testing) |
 | Annotated APIs | the application itself | [JSON APIs](api#testing-the-api) |

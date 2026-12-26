@@ -1,7 +1,7 @@
-title: Rate limits
-lead: Limit how often a visitor can call a route, and reject the rest with a `429`.
+title: Rate limiting
+lead: Limit how often a client can call a route, and reject requests over the limit with a `429`.
 
-`bl.ratelimit` counts requests per visitor and rule. It uses token buckets from Blood's `ratelimit` package: a visitor can send a burst of requests, and a steady number per minute after that.
+`bl.ratelimit` limits requests per client and rule. It uses the token buckets of Blood's `ratelimit` package: a client can send a burst of requests, and a steady number per minute after that.
 
 ## Installation
 
@@ -11,7 +11,7 @@ lead: Limit how often a visitor can call a route, and reject the rest with a `42
 Dep {
     name: "bl.ratelimit"
     source: .Git {
-        url: "https://github.com/gothammm/bloodline.git"
+        url: "https://github.com/anything-that-has-blood/bloodline.git"
         tag: "v0.4.0"
         path: "packages/ratelimit"
     }
@@ -39,15 +39,15 @@ Every rule counts separately and is identified by its `name`. Two rules with the
 
 To set that header yourself, call `bl.ratelimit.Counter.take(rule, visitor)`. It returns the number of seconds to wait, or `0` if the request is allowed.
 
-## Identifying Visitors
+## Identifying Clients
 
-`visitor_of` reads the address of the visitor from a header that your reverse proxy sets, such as `x-real-ip`, `cf-connecting-ip` or `x-forwarded-for`:
+`visitor_of` reads the IP address of the client from a header that your reverse proxy sets, such as `x-real-ip`, `cf-connecting-ip` or `x-forwarded-for`:
 
-- If the header contains a list or occurs more than once, only the last address counts. The proxy added that one. The others were sent by the visitor.
-- IPv6 addresses are shortened to their /64 network, because a single visitor usually has all addresses in it.
-- Without the header, all requests count as the same visitor.
+- If the header contains a list or occurs more than once, only the last address is used, because your proxy added it. The client can forge the others.
+- IPv6 addresses are shortened to their /64 network, because a single client usually controls all addresses in it.
+- Without the header, all requests count as the same client.
 
-> Only use a header that your proxy sets on every request. Otherwise visitors can avoid the limit by sending a different address each time.
+> Only use a header that your proxy sets on every request. Otherwise clients can bypass the limit by sending a different address each time.
 
 ## Testing
 
@@ -56,4 +56,4 @@ Provide `bl.ratelimit.Off`, which allows every request. To test the limit itself
 ## Limitations
 
 - Counts are kept in the memory of one process. With [multiple processes](processes), each of them allows the full limit.
-- Each rule remembers 50,000 visitors. If more are active at the same time, all counts of that rule start again.
+- Each rule tracks up to 50,000 clients. If more are active at the same time, all counts of that rule are reset.

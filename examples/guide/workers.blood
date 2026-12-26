@@ -13,7 +13,7 @@ pub layer Counter: bl.Web needs { sql.Db } {
 priv fn count(req: bl.Req) -> bl.Resp needs { sql.Db } fails { bl.Fail } {
     if req.path == "/healthz" { return bl.Resp.text(200, "ok") }
     if req.path != "/count" { fail .NotFound }
-    // Blocks this thread until the database answers. Other requests keep running.
+    // Blocks this thread until the database responds. Other requests keep running.
     match (try sql.query_one<Count>("SELECT count(*)::bigint AS n FROM pg_stat_activity", [])) {
         .Ok(row) => bl.Resp.text(200, "${row.n}")
         .Err(_) => fail .Internal

@@ -13,7 +13,7 @@ Create a session after you have verified the credentials, and destroy it on logo
 ```
 
 - `with_session` sets the cookie, and `without_session` removes it.
-- `password_matches` stands for your own verification.
+- `password_matches` is a placeholder for your own credential check.
 
 Add the [`sessions`](layers#sessions) layer around your handlers to load the session on each request. A handler then calls `bl.require_session(req)?`, which returns the session or fails with a `401`. The string you stored is in its `data` field.
 
@@ -31,7 +31,7 @@ An id that is not in the store is ignored, so a client cannot choose its own ses
 
 ## CSRF Protection
 
-Browsers attach the session cookie to requests that other sites trigger. To tell those apart from your own, each session has a CSRF token that only your pages know. Return `bl.csrf_token(session)` to the page, as the login handler above does, and send it back in the `x-csrf-token` header:
+Browsers attach the session cookie to requests that other sites trigger. To distinguish those requests from your own, each session has a CSRF token that only your pages can read. Return `bl.csrf_token(session)` to the page, as the login handler above does, and send it back in the `x-csrf-token` header:
 
 ```js
 await fetch("/tasks", {
